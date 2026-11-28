@@ -101,17 +101,9 @@ struct TodayView: View {
     @ViewBuilder private func checkIns(_ today: TodaySummary) -> some View {
         let due = today.due
         if !due.isEmpty {
-            Button { answering = true } label: {
-                DashboardCard(eyebrow: "Check in", title: due.count == 1 ? "How does \(due[0].injury.label) feel?"
-                              : "\(due.count) pain questions are due", systemImage: "waveform.path.ecg", tint: Palette.injury) {
-                    if due.count > 1 {
-                        Text(due.map(\.injury.label).joined(separator: ", "))
-                            .font(.subheadline).foregroundStyle(.secondary)
-                    }
-                }
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("today-checkins")
+            // Answered right here, one card per question.
+            CheckInCards()
+                .accessibilityIdentifier("today-checkins")
         } else if let next = today.nextRound {
             Label("Next check-in: \(next.injuryLabels.joined(separator: ", ")), \(next.fireAt.formatted(.relative(presentation: .named)))",
                   systemImage: "waveform.path.ecg")
