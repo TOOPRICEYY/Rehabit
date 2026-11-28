@@ -49,7 +49,7 @@ extension AppModel {
     public func startHold(_ set: WorkoutSet) -> Bool {
         guard let current = activeSets.first(where: { $0.id == set.id }) else { return false }
         let planned = current.kind == .hold ? current.holdSeconds.flatMap { $0 > 0 && $0.isFinite ? $0 : nil } : nil
-        holdRun = HoldRun(setID: current.id, exercise: current.exercise, startedAt: clock,
+        holdRun = HoldRun(setID: current.id, exercise: current.exercise, startedAt: now(),
                           target: current.isDone ? nil : planned)
         return true
     }
@@ -65,7 +65,7 @@ extension AppModel {
         holdRun = nil
         // The set must still be there and still be of the exercise that was being held.
         guard let set = activeSets.first(where: { $0.id == run.setID }), set.exercise == run.exercise else { return false }
-        var held = min(run.elapsed(at: clock), 3600)
+        var held = min(run.elapsed(at: now()), 3600)
         if asPlanned, let target = run.target, held >= target, held <= target + min(2, target * 0.1) { held = target }
         finishHold(set, seconds: held)
         return activeSets.first { $0.id == set.id }?.isDone ?? false
@@ -114,7 +114,7 @@ extension AppModel {
             guard let count = current.count, count.isFinite, count > 0 else { return false }
         }
         var changed = current
-        changed.completedAt = done ? clock : nil
+        changed.completedAt = done ? now() : nil
         // Done with reps and no weight, where a weight is what the number means: the
         // weight of the set before it in this workout, the same side first.
         if done, changed.loadValue == nil, changed.convention == .perHand || changed.convention == .total {
@@ -149,7 +149,7 @@ extension AppModel {
         let held = seconds.isFinite ? max(0, (seconds * 2).rounded() / 2) : 0
         current.holdSeconds = held
         // A hold stopped before it began was not done.
-        current.completedAt = held > 0 ? clock : nil
+        current.completedAt = held > 0 ? now() : nil
         update(current)
         // A rest ended or changed by hand belonged to the mark before this one.
         if restAdjust?.setID == current.id { restAdjust = nil }
@@ -170,7 +170,7 @@ extension AppModel {
     /// routine or a repeat, whose rows are a plan until they are done.
     public var usesDoneMarks: Bool { activeSets.contains { $0.isDone } || active?.planned == true }
 
-    func sets(ofWorkout id: String) -> [WorkoutSet] { storedSets.filter { $0.workoutID == id } }
+    func sets(ofWorkout id: String) -> [WorkoutSet] { allSets.filter { $0.workoutID == id } }
 
     // MARK: Rest
 
@@ -213,7 +213,7 @@ extension AppModel {
         if let next = supersetNext(after: last), next.exercise != last.exercise { return nil }
         if waitsForOtherSide(last) || dropFollows(last) { return nil }
         let timer = RestTimer(exercise: last.exercise, setID: last.id, startedAt: started, seconds: seconds)
-        return clock.timeIntervalSince(timer.endsAt) < 3600 ? timer : nil
+        return now().timeIntervalSince(timer.endsAt) < 3600 ? timer : nil
     }
 
     /// True when this set is one half of a round whose other half is still to
@@ -241,7 +241,7 @@ extension AppModel {
     }
 
     public func skipRest() {
-        restSkippedAt = clock
+        restSkippedAt = now()
         restSkippedFor = rest?.setID
     }
 

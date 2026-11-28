@@ -129,8 +129,8 @@ extension AppModel {
     /// with no routine left to offer, or while a workout is in progress.
     public var suggestedSession: SessionSuggestion? {
         guard active == nil else { return nil }
-        let today = Day(clock, in: localZone)
-        func last(_ routine: Routine) -> Day? { routine.lastUsed.map { Day($0, in: localZone) } }
+        let today = Day(now(), in: zone)
+        func last(_ routine: Routine) -> Day? { routine.lastUsed.map { Day($0, in: zone) } }
         let behind = injuries.filter(\.isActive).compactMap { injury -> (glance: PlanGlance, routine: Routine, share: Double)? in
             guard let glance = planGlance(for: injury), let routine = glance.routine, let done = glance.sessionsThisWeek,
                   !sessions(of: routine, on: today) else { return nil }
@@ -157,7 +157,7 @@ extension AppModel {
     /// One injury's plan at a glance. Nil for an injury with no plan.
     public func planGlance(for injury: Injury) -> PlanGlance? {
         guard let plan = injury.plan, !plan.isEmpty else { return nil }
-        let today = Day(clock, in: localZone)
+        let today = Day(now(), in: zone)
         let all = milestones(for: injury)
         let routine = plan.routineID.flatMap { id in routines.first { $0.id == id } }
         let done = routine.map { r in workouts.filter { $0.routineID == r.id && (0..<7).contains(today.days(since: $0.startDay)) }.count }
@@ -186,7 +186,7 @@ extension AppModel {
     /// went below or above. Only tissues with enough history are in it.
     func ownWeekLimits() -> [String: (low: Double, high: Double)] {
         let settings = AppModel.weekLimits
-        let today = Day(clock, in: localZone)
+        let today = Day(now(), in: zone)
         let from = today.adding(-settings.historyDays - 35 - 28)
         let days = fullTissueDays(from: from, through: today)
         var series: [String: [Day: Double]] = [:]
@@ -195,7 +195,7 @@ extension AppModel {
         // The ledger fills the 28 days before the first step reading at the
         // median. Those days are an estimate: a record that begins with them
         // begins, for this purpose, at the first reading.
-        let firstSteps = firstStepReading
+        let firstSteps = firstStepDay
         for (key, byDay) in series {
             guard var first = byDay.keys.min() else { continue }
             if let firstSteps, first == firstSteps.adding(-28) { first = firstSteps }
@@ -311,7 +311,7 @@ extension AppModel {
 
     /// Everything the first screen shows.
     public func today() -> TodaySummary {
-        let day = Day(clock, in: localZone)
+        let day = Day(now(), in: zone)
         let notable = notableTissueWeeks()
         return TodaySummary(
             day: day, workoutInProgress: active != nil,

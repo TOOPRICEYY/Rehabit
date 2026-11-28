@@ -81,7 +81,7 @@ extension AppModel {
                     if stored[id] != nil { continue }
                 }
                 out.append(PainCheck(id: id, injuryID: injury.id, workoutID: nil, moment: .baseline, dueAt: due,
-                                     zone: localZone, updatedAt: due))
+                                     zone: zone, updatedAt: due))
             }
         }
         return out
@@ -116,11 +116,11 @@ extension AppModel {
     /// Every standing question of the active injuries around now: the last
     /// three days and the next `days`.
     func questions(days: Int = 9) -> [Question] {
-        let time = clock
+        let time = now()
         let from = time.addingTimeInterval(-3 * 86_400), to = time.addingTimeInterval(Double(days + 1) * 86_400)
         let active = Set(injuries.filter(\.isActive).map(\.id))
         let near = checks.filter { $0.dueAt >= from && $0.dueAt <= to && active.contains($0.injuryID) }
-            + dailyChecks(from: Day(time, in: localZone).adding(-1), days: days + 1)
+            + dailyChecks(from: Day(time, in: zone).adding(-1), days: days + 1)
         var all: [Question] = []
         for (_, group) in Dictionary(grouping: near, by: \.injuryID) {
             all += AppModel.standing(group).map { check in
@@ -144,7 +144,7 @@ extension AppModel {
     /// drops off the list and stays recorded as missing, never as zero.
     public var dueChecks: [PainCheck] {
         _ = tick
-        let time = clock
+        let time = now()
         var latest: [String: PainCheck] = [:]
         for question in questions(days: 1) where question.askAt <= time {
             if let held = latest[question.check.injuryID], held.dueAt > question.check.dueAt { continue }
@@ -158,7 +158,7 @@ extension AppModel {
     /// Questions still to come: those stored, and the morning questions of the next week.
     public var upcomingChecks: [PainCheck] {
         _ = tick
-        let time = clock
+        let time = now()
         return questions(days: 8).filter { $0.check.isOpen && $0.askAt > time }.map(\.check)
     }
 
@@ -168,9 +168,9 @@ extension AppModel {
     /// double another session's are stored all the same and merged when read
     /// (`standing`), so deleting that other session loses nothing.
     func newChecks(for workout: Workout, sets: [WorkoutSet], end: Date) -> [PainCheck] {
-        let time = clock
+        let time = now()
         var out: [PainCheck] = []
-        for injury in schedule.injuriesLoaded(by: sets, injuries: injuries, library: library) {
+        for injury in injuriesLoaded(by: workout, sets: sets, among: injuries) {
             for check in schedule.checks(for: injury, workout: workout, endedAt: end) {
                 guard time.timeIntervalSince(check.dueAt) <= AppModel.window(check.moment) else { continue }
                 let done = checks.contains {
@@ -180,6 +180,20 @@ extension AppModel {
             }
         }
         return out
+    }
+
+    /// The active injuries among those given that a session loaded: through
+    /// its sets on the injured side, or, for a session with no sets (a game, a
+    /// run), through the activity it counts as, which loads both sides.
+    func injuriesLoaded(by workout: Workout, sets: [WorkoutSet], among candidates: [Injury]) -> [Injury] {
+        var loaded = schedule.injuriesLoaded(by: sets, injuries: candidates, library: library)
+        guard let links = library.pattern(countedPattern(workout))?.links else { return loaded }
+        let tissues = Set(links.filter { $0.share >= 0.25 }.map(\.tissue))
+        for injury in candidates where injury.isActive && !tissues.isDisjoint(with: injury.tissues)
+            && !loaded.contains(where: { $0.id == injury.id }) {
+            loaded.append(injury)
+        }
+        return loaded
     }
 
     /// The injury's most recent answer to a question. A flare-up logged in
@@ -193,7 +207,7 @@ extension AppModel {
     /// for this injury within the last three days. Carried-over values alone
     /// do not keep it alive, so a number cannot repeat itself for weeks.
     func unchangedSource(injuryID: String) -> PainCheck? {
-        let time = clock
+        let time = now()
         let entered = checks.contains {
             $0.injuryID == injuryID && $0.pain != nil && $0.moment != .flare && $0.source != PainCheck.unchanged
                 && time.timeIntervalSince($0.answeredAt ?? $0.dueAt) <= AppModel.unchangedWindow
@@ -233,7 +247,7 @@ extension AppModel {
 
     /// Saves several answers at once.
     public func answer(_ entries: [(check: PainCheck, pain: Double, type: PainType?, notes: String)]) {
-        let time = clock
+        let time = now()
         var saved: [PainCheck] = [], refused: String?
         for entry in entries {
             guard let clean = AppModel.cleanPain(entry.pain) else { refused = "That pain value is not a number."; continue }
@@ -245,10 +259,10 @@ extension AppModel {
             saved.append(check)
         }
         if !saved.isEmpty {
-            attempt { try storeChecks(saved) }
+            attempt { try store.saveAll(saved) }
             reload()
         }
-        if let refused { noteError(refused) }
+        if let refused { lastError = refused }
     }
 
     /// Answers each question with the injury's reading before it: the person
@@ -257,7 +271,7 @@ extension AppModel {
     /// with no recent reading cannot be answered this way and is returned.
     @discardableResult
     public func answerUnchanged(_ questions: [PainCheck]) -> [PainCheck] {
-        let time = clock
+        let time = now()
         var saved: [PainCheck] = [], left: [PainCheck] = []
         for var check in questions {
             guard isLive(check), let last = unchangedSource(injuryID: check.injuryID), let pain = last.pain else {
@@ -269,7 +283,7 @@ extension AppModel {
             saved.append(check)
         }
         if !saved.isEmpty {
-            attempt { try storeChecks(saved) }
+            attempt { try store.saveAll(saved) }
             reload()
         }
         return left
@@ -277,25 +291,25 @@ extension AppModel {
 
     /// Takes questions off the list unanswered. The readings stay missing.
     public func skip(_ questions: [PainCheck]) {
-        let time = clock
+        let time = now()
         let skipped = questions.filter { $0.isOpen && isLive($0) }.map { check -> PainCheck in
             var check = check
             check.skippedAt = time; check.updatedAt = time
             return check
         }
         guard !skipped.isEmpty else { return }
-        attempt { try storeChecks(skipped) }
+        attempt { try store.saveAll(skipped) }
         reload()
     }
 
     /// Records pain felt now, outside any schedule, for one injury or several.
     public func logPain(_ readings: [(injury: Injury, pain: Double, type: PainType?)], context: String = "",
                         notes: String = "") {
-        let time = clock
+        let time = now()
         let saved = readings.compactMap { reading -> PainCheck? in
             guard let clean = AppModel.cleanPain(reading.pain) else { return nil }
             var check = PainCheck(injuryID: reading.injury.id, workoutID: nil, moment: .flare, dueAt: time,
-                                  zone: localZone, updatedAt: time)
+                                  zone: zone, updatedAt: time)
             check.pain = clean; check.painType = reading.type; check.notes = notes
             let trimmed = context.trimmingCharacters(in: .whitespacesAndNewlines)
             check.context = trimmed.isEmpty ? nil : trimmed
@@ -303,14 +317,14 @@ extension AppModel {
             return check
         }
         guard !saved.isEmpty else { return }
-        attempt { try storeChecks(saved) }
+        attempt { try store.saveAll(saved) }
         reload()
     }
 
     /// One reminder for each round of questions still to come.
     public var reminderRounds: [ReminderRound] {
         var rounds: [Date: [PainCheck]] = [:]
-        for question in questions(days: 8) where question.check.isOpen && question.askAt > clock {
+        for question in questions(days: 8) where question.check.isOpen && question.askAt > now() {
             // One row for each injury: a second question about it in the same round adds nothing.
             if rounds[question.askAt]?.contains(where: { $0.injuryID == question.check.injuryID }) == true { continue }
             rounds[question.askAt, default: []].append(question.check)
@@ -331,12 +345,12 @@ extension AppModel {
     /// serves every session before it.
     public func settling(for workout: Workout) -> [SessionSettling] {
         guard let end = workout.end else { return [] }
-        let loaded = schedule.injuriesLoaded(by: sets(of: workout), injuries: injuries.map { injury in
+        let loaded = injuriesLoaded(by: workout, sets: sets(of: workout), among: injuries.map { injury in
             // An injury since resolved was still loaded by this session.
             var injury = injury
             if let resolved = injury.resolvedOn, resolved >= workout.startDay { injury.resolvedOn = nil }
             return injury
-        }, library: library)
+        })
         let until = end.addingTimeInterval(60 * 3600)
         return loaded.compactMap { loadedInjury in
             guard let injury = injuries.first(where: { $0.id == loadedInjury.id }) else { return nil }

@@ -27,16 +27,22 @@ class Tools:
     def _con(self):
         return db.connect(self.db_path, read_only=True)
 
-    def _recent_flags(self, con, last: str | None) -> dict[str, Any]:
+    def _recent_flags(self, con) -> dict[str, Any]:
+        # The 14 days end at the last day anything was recorded, not the last
+        # session: someone who stops training keeps counting steps and nights,
+        # and what those raise is the part most worth reading.
+        last = max((r[0] for r in con.execute(
+            "SELECT MAX(day) FROM session UNION ALL SELECT MAX(day) FROM daily_metric"
+            " UNION ALL SELECT MAX(day) FROM flag") if r[0]), default=None)
         if not last:
-            return {"days": 14, "rows_per_rule": {}, "statements": []}
+            return {"days": 14, "through": None, "rows_per_rule": {}, "statements": []}
         start = con.execute("SELECT date(?, '-13 day')", (last,)).fetchone()[0]
-        return {"days": 14, "rows_per_rule": digest.counts(con, start, last),
+        return {"days": 14, "through": last, "rows_per_rule": digest.counts(con, start, last),
                 "statements": digest.statements(con, start, last)}
 
     def get_overview(self) -> dict[str, Any]:
-        """Record span, known injuries, and what the load rules said in the last 14 days of the
-        record: one statement for each rule and day, naming the tissues it covers."""
+        """Record span, known injuries, and what the load rules said in the 14 days up to the
+        last day anything was recorded (`through`): one statement for each rule and day, naming the tissues it covers."""
         con = self._con()
         span = con.execute("SELECT MIN(day), MAX(day), COUNT(*) FROM session").fetchone()
         last = span[1]
@@ -46,7 +52,7 @@ class Tools:
                                     " MAX(day) AS last_day FROM session GROUP BY source"),
             "injuries": db.rows(con, "SELECT id, label, side, onset, onset_precision, stage,"
                                      " tissues FROM injury ORDER BY onset"),
-            "recent_flags": self._recent_flags(con, last),
+            "recent_flags": self._recent_flags(con),
             "unmapped_exercise_rows": con.execute(
                 "SELECT COUNT(*) FROM set_entry WHERE exercise_id IS NULL").fetchone()[0],
         }

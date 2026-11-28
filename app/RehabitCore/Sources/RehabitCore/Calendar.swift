@@ -32,7 +32,7 @@ extension AppModel {
         }
         var sets: [String: (count: Int, pain: Double?)] = [:]
         let wanted = Set(byDay.values.flatMap { $0.map(\.id) })
-        for set in storedSets where wanted.contains(set.workoutID) {
+        for set in allSets where wanted.contains(set.workoutID) {
             var entry = sets[set.workoutID] ?? (0, nil)
             if !set.isWarmup, (set.count ?? 0) > 0 { entry.count += 1 }
             if let pain = set.pain { entry.pain = max(entry.pain ?? pain, pain) }
@@ -40,7 +40,7 @@ extension AppModel {
         }
         var answers: [Day: Double] = [:], flares: [Day: Int] = [:], worst: [Day: Double] = [:]
         for check in checks where check.pain != nil {
-            let day = Day(check.answeredAt ?? check.dueAt, in: localZone)
+            let day = Day(check.answeredAt ?? check.dueAt, in: zone)
             guard day >= first, day <= last, let pain = check.pain else { continue }
             if check.moment == .flare { flares[day, default: 0] += 1; worst[day] = max(worst[day] ?? pain, pain) }
             else { answers[day] = max(answers[day] ?? pain, pain) }

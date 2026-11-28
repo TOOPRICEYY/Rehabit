@@ -35,12 +35,12 @@ final class RoundFourFixTests: XCTestCase {
         XCTAssertEqual(away.workouts.first?.notes, "felt fine")
         XCTAssertEqual(away.workouts.first?.startDay, Day("2026-11-01"))
         XCTAssertEqual(away.sets(of: try XCTUnwrap(away.workouts.first)).map(\.workoutDay), [Day("2026-11-01")!])
-        // Moving the start does move the day, on the clock of the phone it is moved on.
+        // Moving the start a day moves the day it was logged on by a day: Nov 1 where it was logged becomes Nov 2.
         edited = try XCTUnwrap(away.workouts.first)
         edited.start = edited.start.addingTimeInterval(86_400)
         edited.end = edited.start.addingTimeInterval(1800)
         away.update(edited)
-        XCTAssertEqual(away.workouts.first?.startDay, Day("2026-11-03"))
+        XCTAssertEqual(away.workouts.first?.startDay, Day("2026-11-02"))
     }
 
     // MARK: The usual week

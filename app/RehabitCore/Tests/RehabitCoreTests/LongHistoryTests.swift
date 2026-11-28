@@ -36,21 +36,21 @@ final class LongHistoryTests: XCTestCase {
         try store.saveAll(workouts); try store.saveAll(sets)
         let m = AppModel(store: store, zone: zone, now: { [unowned self] in self.clock })
         XCTAssertEqual(m.workouts.count, 800)
-        XCTAssertEqual(m.storedSets.count, 12_000)
+        XCTAssertEqual(m.allSets.count, 12_000)
         m.startWorkout()
         let bench = m.library.catalogue.first { $0.name == "Bench Press (Barbell)" }!
         var s = m.addSet(bench)!
         s.loadValue = 300; s.reps = 5; m.update(s)
         m.setDone(true, s)
-        print("PERF sets for bench:", m.storedSets.filter { $0.exercise == bench.name }.count)
+        print("PERF sets for bench:", m.allSets.filter { $0.exercise == bench.name }.count)
         ms("exerciseHistory(bench)") { _ = m.exerciseHistory(bench.name) }
         ms("records(bench,both)") { _ = m.records(for: bench.name, side: .both) }
         ms("recordsBroken(set)") { _ = m.recordsBroken(by: s) }
         ms("loadStep(bench,lb)") { _ = m.loadStep(for: bench.name, unit: .lb) }
         ms("stepped(+1)") { _ = m.stepped(s, load: 1) }
         ms("rest") { _ = m.rest }
-        ms("normalise 12k names only") { _ = m.storedSets.map { AppModel.restKey($0.exercise) } }
-        ms("filter 12k by exact name only") { _ = m.storedSets.filter { $0.exercise == bench.name } }
+        ms("normalise 12k names only") { _ = m.allSets.map { AppModel.restKey($0.exercise) } }
+        ms("filter 12k by exact name only") { _ = m.allSets.filter { $0.exercise == bench.name } }
         ms("unfinishedSets") { _ = m.unfinishedSets }
         ms("tissueWeeks() warm cache", 5) { _ = m.tissueWeeks() }
         ms("tissueWeeks() after an edit", 5) { s.reps = (s.reps ?? 5) == 5 ? 6 : 5; m.update(s); _ = m.tissueWeeks() }

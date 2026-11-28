@@ -439,7 +439,7 @@ extension AppModel {
         let finished = Set(workouts.map(\.id))
         // The latest spelling of each exercise name names the row.
         var names: [String: (day: Day, name: String)] = [:]
-        for set in storedSets where finished.contains(set.workoutID) && inWindow(set.workoutDay) {
+        for set in allSets where finished.contains(set.workoutID) && inWindow(set.workoutDay) {
             let loads = library.pattern(set.pattern)?.links.contains { $0.share >= 0.25 && tissues.contains($0.tissue) } ?? false
             guard loads else { continue }
             let key = AppModel.progressName(set.exercise)
@@ -464,7 +464,7 @@ extension AppModel {
     /// flight west), the same rule the load weeks follow.
     private var progressToday: Day {
         _ = tick
-        let today = Day(importNow, in: importZone)
+        let today = Day(now(), in: zone)
         return max(today, workouts.map(\.startDay).max() ?? today)
     }
 
@@ -473,7 +473,7 @@ extension AppModel {
         let end = progressToday.adding(-7 * max(0, weeksAgo)), start = end.adding(-6)
         let inWeek = Set(workouts.filter { $0.startDay >= start && $0.startDay <= end }.map(\.id))
         var sets = 0, volume = 0.0, regions: [String: Int] = [:]
-        for set in storedSets where inWeek.contains(set.workoutID) && !set.isWarmup {
+        for set in allSets where inWeek.contains(set.workoutID) && !set.isWarmup {
             sets += 1
             volume += setFacts(set).volumeKg
             let prime = (library.pattern(set.pattern)?.links ?? []).filter { $0.role == "prime" }

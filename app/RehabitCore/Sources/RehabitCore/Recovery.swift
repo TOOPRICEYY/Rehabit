@@ -73,7 +73,7 @@ extension AppModel {
     /// steps. A measure with too few days says nothing and is left out.
     public func recoveryReadings(on day: Day? = nil) -> [RecoveryReading] {
         _ = tick; _ = revision
-        let end = day ?? Day(clock, in: localZone)
+        let end = day ?? Day(now(), in: zone)
         var out: [RecoveryReading] = []
         for metric in [MetricName.hrv, MetricName.hrvSDNN, MetricName.restingHeartRate, MetricName.sleepMinutes, MetricName.steps] {
             let all = dailyMetrics(metric).filter { $0.value.isFinite && $0.value > 0 && $0.day <= end && end.days(since: $0.day) < 35 }

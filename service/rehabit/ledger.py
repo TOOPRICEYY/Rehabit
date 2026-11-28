@@ -69,6 +69,11 @@ class Settings:
     activity_min_hr_range: float = 40.0
     activity_max_minutes: float = 600.0
     activity_max_steps: float = 100_000.0
+    # Steps a minute an activity on foot can have had. Under the least, the count
+    # is not the activity's (a watch on the other wrist, a phone in the bag) and
+    # its length is used. Over the most, the most is used.
+    activity_min_cadence: float = 10.0
+    activity_max_cadence: float = 220.0
     # Steps weighted by heart rate (the phone's daily `step_hr_weight`): a day's
     # walking load is its step count times that day's mean weight, 1 when unknown.
     weight_steps_by_hr: bool = True
@@ -143,6 +148,18 @@ def _positive(value) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0
 
 
+def counted_steps(steps, minutes, settings: "Settings") -> float | None:
+    """The steps of an activity that its load is counted from, or None when it
+    has none it could have had: then its length is used (`Ledger.countedSteps`)."""
+    if not _positive(steps):
+        return None
+    if not _positive(minutes):
+        return min(steps, settings.activity_max_steps)
+    if steps < settings.activity_min_cadence * minutes:
+        return None
+    return min(steps, settings.activity_max_steps, settings.activity_max_cadence * minutes)
+
+
 def activity_reps(pattern: str | None, minutes: float | None, intensity: float,
                   settings: Settings = Settings(), steps: float | None = None) -> float:
     """Effective reps of one recorded activity on a tissue with share 1.
@@ -152,9 +169,9 @@ def activity_reps(pattern: str | None, minutes: float | None, intensity: float,
     already holds. Otherwise it is minutes times the rate for its type."""
     rate = library.ACTIVITIES.get(pattern or "")
     per_step = library.PER_STEP.get(pattern or "")
-    if per_step and _positive(steps) and settings.steps_per_effective_rep > 0:
-        legs = min(steps, settings.activity_max_steps) / 2
-        return legs / settings.steps_per_effective_rep * (per_step - 1) * intensity
+    counted = counted_steps(steps, minutes, settings)
+    if per_step and counted is not None and settings.steps_per_effective_rep > 0:
+        return counted / 2 / settings.steps_per_effective_rep * (per_step - 1) * intensity
     if not rate or not _positive(minutes):
         return 0.0
     return min(minutes, settings.activity_max_minutes) * rate * intensity
@@ -200,7 +217,8 @@ def activity_doses(con: sqlite3.Connection, settings: Settings = Settings()) -> 
             out.append({"row": {"exercise_id": pattern, "side": "both", "set_count": 1},
                         "day": day, "reference_kg": None, "ratio": 1.0, "intensity": intensity,
                         "effective_reps": reps, "dose": reps,
-                        "basis": "steps" if library.PER_STEP.get(pattern or "") and _positive(r["steps"]) else "minutes",
+                        "basis": ("steps" if library.PER_STEP.get(pattern or "")
+                                  and counted_steps(r["steps"], r["minutes"], settings) is not None else "minutes"),
                         "rated": all(_positive(v) for v in (r["avg_hr"], rest, top))
                                  and top - rest >= settings.activity_min_hr_range,
                         "plain_reps": activity_reps(pattern, r["minutes"], 1.0, settings, r["steps"])})
