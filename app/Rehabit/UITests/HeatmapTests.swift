@@ -24,7 +24,7 @@ final class HeatmapTests: XCTestCase {
         let item = app.buttons[reading].firstMatch
         XCTAssertTrue(item.waitForExistence(timeout: 3))
         item.tap()
-        XCTAssertEqual(app.buttons["reading-menu"].value as? String, reading)
+        XCTAssertTrue(app.buttons["reading-menu"].label.hasSuffix(reading), app.buttons["reading-menu"].label)
     }
 
     private func shot(_ name: String) {
@@ -77,8 +77,9 @@ final class HeatmapTests: XCTestCase {
         let app = open()
         let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tissue-row-'"))
         let first = rows.firstMatch
-        for _ in 0..<4 where !first.isHittable { app.swipeUp() }
         XCTAssertTrue(first.waitForExistence(timeout: 5), "the ranked list is on the Body tab")
+        // Bring it to the upper half, clear of the workout accessory and the tab bar.
+        for _ in 0..<6 where first.frame.minY > app.frame.height * 0.5 { app.swipeUp() }
         XCTAssertLessThanOrEqual(rows.count, 8, "the top eight only")
         // The demo injury is the left quad strain, so the left quadriceps come first.
         XCTAssertEqual(first.identifier, "tissue-row-quads|left")
@@ -92,7 +93,7 @@ final class HeatmapTests: XCTestCase {
         app.buttons["Done"].tap()
         app.buttons["all-tissues"].tap()
         XCTAssertTrue(app.navigationBars["All tissues"].waitForExistence(timeout: 3))
-        XCTAssertGreaterThanOrEqual(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Left ' OR label BEGINSWITH 'Right '")).count, 8)
+        XCTAssertGreaterThanOrEqual(app.cells.count, 8)
         shot("ranked-03-all")
     }
 

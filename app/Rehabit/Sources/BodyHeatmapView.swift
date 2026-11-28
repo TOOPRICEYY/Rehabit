@@ -137,7 +137,8 @@ struct FigureView: View {
             switch level {
             case .empty:
                 shape.fill(Color(.systemBackground).opacity(0.6))
-            case .new where !load.compared:
+            case .new where week?.isNew != true:
+                // Loaded, with no usual week known yet: plain grey, not the "new" hatch.
                 shape.fill(HeatColor.loadedFill)
             case .new:
                 shape.fill(HeatColor.newFill)
@@ -178,7 +179,7 @@ struct FigureView: View {
     private func value(_ week: TissueWeek?) -> String {
         guard let week, week.week > 0 else { return "no load this week" }
         let reps = "\(Int(week.week.rounded())) effective reps"
-        guard let ratio = week.ratio else { return load.compared ? "new this week, \(reps)" : reps }
+        guard let ratio = week.ratio else { return week.isNew ? "new this week, \(reps)" : "\(reps), no usual week yet" }
         return "\(Format.ratio(ratio)) usual, \(reps)"
     }
 }
@@ -330,9 +331,8 @@ struct HeatLegend: View {
     private var ticks: [(label: String, at: Double)] {
         switch reading {
         case .versusUsual:
-            // At accessibility sizes the middle ticks would overlap; the ends and 1× are enough.
-            return typeSize.isAccessibilitySize ? [("0.5×", 0), ("1×", 0.5), ("2×+", 1)]
-                : [("0.5×", 0), ("1×", 0.5), ("1.5×", 0.5 + log2(1.5) / 2), ("2×+", 1)]
+            // The ends and 1× only: a 1.5× tick collides with 2×+ in one row.
+            return [("0.5×", 0), ("1×", 0.5), ("2×+", 1)]
         case .thisWeek:
             return [("light", 0.06), ("\(Int(maxWeek.rounded()))", 1)]
         }
@@ -368,7 +368,7 @@ struct TissueDetailSheet: View {
                         VStack(alignment: .leading, spacing: 8) { hero(detail); ratio(detail, alignment: .leading) }
                     }
                     .accessibilityElement(children: .combine)
-                    WeekChart(weekly: detail.weekly, usual: compared && detail.usualWeek > 0 ? detail.usualWeek : nil,
+                    WeekChart(weekly: detail.weekly, usual: detail.usualWeek.flatMap { $0 > 0 ? $0 : nil },
                               ratio: detail.ratio)
                     ForEach(hurt) { injury in
                         Label(injury.label, systemImage: "bandage.fill")
@@ -378,6 +378,19 @@ struct TissueDetailSheet: View {
                 }
                 ForEach(hurt) { injury in
                     WeightMovedSection(injury: injury, weeksAgo: weeksAgo)
+                }
+                let sessions = sessions(for: detail)
+                if !sessions.isEmpty {
+                    Section(weeksAgo == 0 ? "Sessions this week" : "Sessions that week") {
+                        ForEach(sessions) { workout in
+                            LabeledContent {
+                                Text(workout.startDay.start().formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))
+                                    .monospacedDigit()
+                            } label: {
+                                Label(workout.title, systemImage: workout.activity.map { Format.activityIcon($0.type) } ?? "dumbbell")
+                            }
+                        }
+                    }
                 }
                 Section {
                     if detail.contributions.isEmpty {
@@ -423,15 +436,32 @@ struct TissueDetailSheet: View {
     private func ratio(_ detail: TissueDetail, alignment: HorizontalAlignment) -> some View {
         VStack(alignment: alignment, spacing: 2) {
             Text(ratioWords(detail)).font(.headline)
-            if compared {
-                Text("usual week \(Int(detail.usualWeek.rounded()))").font(.footnote).foregroundStyle(.secondary)
-            }
+            Text(detail.usualWeek.map { "usual week \(Int($0.rounded()))" } ?? "no usual week yet")
+                .font(.footnote).foregroundStyle(.secondary)
         }
+    }
+
+    /// The sessions of the week whose exercises or activity loaded this tissue,
+    /// newest first, so a number can be traced to the game or the workout.
+    private func sessions(for detail: TissueDetail) -> [Workout] {
+        let names = Set(detail.contributions.map { $0.exercise.lowercased() })
+        guard !names.isEmpty else { return [] }
+        let from = detail.weekEnding.adding(-6)
+        let candidates = (model.workouts + [model.active].compactMap { $0 })
+            .filter { $0.startDay >= from && $0.startDay <= detail.weekEnding }
+        return candidates.filter { workout in
+            if let load = model.activityLoad(for: workout) {
+                let name = load.pattern.flatMap { model.library.pattern($0)?.name ?? $0 } ?? ""
+                return names.contains(name.lowercased())
+            }
+            return model.sets(of: workout).contains { names.contains($0.exercise.lowercased()) }
+        }
+        .sorted { $0.start > $1.start }
     }
 
     private func ratioWords(_ detail: TissueDetail) -> String {
         if detail.week == 0 { return "no load" }
-        guard let ratio = detail.ratio else { return compared ? "new" : "no usual week yet" }
+        guard let ratio = detail.ratio else { return detail.usualWeek == nil ? "no usual week yet" : "new" }
         return "\(Format.ratio(ratio)) usual"
     }
 

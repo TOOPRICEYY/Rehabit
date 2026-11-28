@@ -13,6 +13,9 @@ struct BodyLoad {
     /// The last day of the week shown.
     let end: Day
     private let byID: [String: TissueWeek]
+    let setsByRegion: [(region: String, sets: Int)]
+    /// For the week ending today: tissues outside their own usual range.
+    private let notes: [String: TissueWeekNote.Reading]
 
     init(model: AppModel, weeksAgo: Int) {
         weeks = model.tissueWeeks(weeksAgo: weeksAgo)
@@ -22,6 +25,12 @@ struct BodyLoad {
         var byID: [String: TissueWeek] = [:]
         for week in weeks { byID[week.id] = week }
         self.byID = byID
+        var notes: [String: TissueWeekNote.Reading] = [:]
+        if weeksAgo == 0 { for note in model.notableTissueWeeks() { notes[note.id] = note.reading } }
+        self.notes = notes
+        // Working sets per region, for lifters: "Thigh 22 · Hip 14".
+        setsByRegion = model.weekSummary(weeksAgo: weeksAgo).setsByRegion
+            .filter { $0.value > 0 }.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.map { ($0.key, $0.value) }
         // The load window ends today, or on a later day a session was already logged on.
         let latest = (model.workouts.map(\.startDay) + [model.active?.startDay].compactMap { $0 }).max()
         end = max(Day(Date()), latest ?? Day(Date())).adding(-7 * weeksAgo)
@@ -32,22 +41,57 @@ struct BodyLoad {
         byID[tissue + "|" + side.rawValue] ?? byID[tissue + "|" + Side.both.rawValue]
     }
 
+    func note(_ week: TissueWeek) -> TissueWeekNote.Reading? { notes[week.id] }
+
     func isInjured(_ tissue: String, side: Side) -> Bool { injured[tissue]?.contains(side) == true }
 
     /// Injured tissues first, then the most loaded against usual (or, with no
     /// usual week, by this week's load). Tissues with no load are left out unless injured.
     var ranked: [TissueWeek] {
         weeks.filter { $0.week > 0 || isInjured($0.tissue.id, side: $0.side) }
-            .sorted { a, b in
-                let ia = isInjured(a.tissue.id, side: a.side), ib = isInjured(b.tissue.id, side: b.side)
-                if ia != ib { return ia }
-                switch (a.ratio, b.ratio) {
-                case let (x?, y?) where x != y: return x > y
-                case (.some, nil): return true
-                case (nil, .some): return false
-                default: return (a.week, b.tissue.name) > (b.week, a.tissue.name)
-                }
+            .sorted(by: rankedBefore)
+    }
+
+    /// The ranked list as rows: left and right in one row when neither is
+    /// injured and their weeks (and ratios) are within about 10% of each other.
+    var rankedRows: [TissueRankItem] {
+        let list = ranked
+        var bySide: [String: [TissueWeek]] = [:]
+        for week in list { bySide[week.tissue.id, default: []].append(week) }
+        var done = Set<String>(), out: [TissueRankItem] = []
+        for week in list where !done.contains(week.tissue.id) {
+            let pair = bySide[week.tissue.id] ?? []
+            if pair.count == 2, let other = pair.first(where: { $0.side != week.side }),
+               Set(pair.map(\.side)) == [.left, .right],
+               !pair.contains(where: { isInjured($0.tissue.id, side: $0.side) }),
+               Self.close(week.week, other.week), Self.close(week.ratio, other.ratio) {
+                done.insert(week.tissue.id)
+                out.append(TissueRankItem(week: week, both: true, injured: false, note: note(week) ?? note(other)))
+            } else {
+                out.append(TissueRankItem(week: week, both: false, injured: isInjured(week.tissue.id, side: week.side),
+                                          note: note(week)))
             }
+        }
+        return out
+    }
+
+    private static func close(_ a: Double?, _ b: Double?) -> Bool {
+        switch (a, b) {
+        case (nil, nil): return true
+        case let (x?, y?): return abs(x - y) <= 0.1 * max(abs(x), abs(y), 0.0001)
+        default: return false
+        }
+    }
+
+    private func rankedBefore(_ a: TissueWeek, _ b: TissueWeek) -> Bool {
+        let ia = isInjured(a.tissue.id, side: a.side), ib = isInjured(b.tissue.id, side: b.side)
+        if ia != ib { return ia }
+        switch (a.ratio, b.ratio) {
+        case let (x?, y?) where x != y: return x > y
+        case (.some, nil): return true
+        case (nil, .some): return false
+        default: return (a.week, b.tissue.name) > (b.week, a.tissue.name)
+        }
     }
 
     /// "Nov 22 – Nov 28".
@@ -82,5 +126,19 @@ final class BodyLoadCache {
         self.key = key
         value = fresh
         return fresh
+    }
+}
+
+/// A row of the ranked list: one tissue and side, or left and right together.
+struct TissueRankItem: Identifiable {
+    /// The side with more load, or the only one.
+    let week: TissueWeek
+    /// Left and right shown as one: "Quadriceps (both)".
+    let both: Bool
+    let injured: Bool
+    let note: TissueWeekNote.Reading?
+    var id: String { both ? week.tissue.id + "|both" : week.id }
+    var name: String {
+        both ? "\(week.tissue.name) (both)" : "\(Format.side(week.side)) \(week.tissue.name.lowercased())"
     }
 }

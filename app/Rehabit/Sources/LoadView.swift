@@ -58,9 +58,8 @@ struct LoadView: View {
                 Label("This week", systemImage: "calendar").tag(HeatReading.thisWeek)
             }
         } label: {
-            Label("Colour shows", systemImage: "paintpalette")
+            Label("Colour shows \(reading == .versusUsual ? "Versus usual" : "This week")", systemImage: "paintpalette")
         }
         .accessibilityIdentifier("reading-menu")
-        .accessibilityValue(reading == .versusUsual ? "Versus usual" : "This week")
     }
 }

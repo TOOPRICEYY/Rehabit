@@ -132,13 +132,13 @@ final class InjuryRoundTwoTests: XCTestCase {
         let line = app.staticTexts["Not enough history yet to compare with a usual week"]
         XCTAssertTrue(line.waitForExistence(timeout: 3))
         let menu = app.buttons["reading-menu"]
-        XCTAssertEqual(menu.value as? String, "This week", "This week is shown first")
+        XCTAssertTrue(menu.label.hasSuffix("This week"), "This week is shown first")
         shot("20-body-no-history")
         menu.tap()
         let versus = app.buttons["Versus usual"].firstMatch
         XCTAssertTrue(versus.waitForExistence(timeout: 3))
         versus.tap()
-        XCTAssertEqual(menu.value as? String, "Versus usual", "the person can still switch")
+        XCTAssertTrue(menu.label.hasSuffix("Versus usual"), "the person can still switch")
         XCTAssertTrue(line.exists)
         sleep(1)
         shot("21-body-no-history-versus-usual")

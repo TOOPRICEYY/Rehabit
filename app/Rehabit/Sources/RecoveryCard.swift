@@ -32,6 +32,11 @@ extension RecoveryReading {
         }
     }
 
+    /// The values are a daily (or nightly) average, never a weekly total.
+    var perDay: String {
+        metric == MetricName.sleepMinutes || metric == MetricName.hrv || metric == MetricName.hrvSDNN ? "a night" : "a day"
+    }
+
     /// "48 ms – 60 ms".
     var usualRangeText: String { "\(text(usualLow)) – \(text(usualHigh))" }
 
@@ -144,7 +149,7 @@ struct RecoverySparklineRow: View {
             Text(series.reading.text(series.reading.recentMean))
                 .font(.headline.monospacedDigit())
                 .fontDesign(.rounded)
-            Text("7-day avg").font(.footnote).foregroundStyle(.secondary)
+            Text("\(series.reading.perDay), last 7 days").font(.footnote).foregroundStyle(.secondary)
         }
     }
 }
@@ -196,7 +201,7 @@ struct RecoverySparkline: View {
 /// `RecoveryFlags.flagged(_:)` to know in advance.
 ///
 ///     RecoveryFlags()                       // reads the model, cached
-///     RecoveryFlags(readings: readings)     // readings the host already has
+///     RecoveryFlags(readings: model.today().recovery)   // the list Today already has
 struct RecoveryFlags: View {
     @Environment(AppModel.self) private var model
     @State private var cache = RecoveryCache()
@@ -216,7 +221,7 @@ struct RecoveryFlags: View {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(flagged) { reading in
                     Label {
-                        Text("\(reading.shortName) \(reading.text(reading.recentMean))")
+                        Text("\(reading.shortName) \(reading.text(reading.recentMean)) \(reading.perDay)")
                             .font(.subheadline.weight(.semibold).monospacedDigit())
                         + Text(" · \(reading.outsideWord ?? "outside") your usual \(reading.usualRangeText)")
                             .font(.subheadline).foregroundStyle(.secondary)
