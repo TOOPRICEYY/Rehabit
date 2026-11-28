@@ -155,6 +155,28 @@ public struct WeekSummary: Equatable, Sendable {
     public let sessionLoad: Double
 }
 
+/// One session at a glance.
+public struct WorkoutSummary: Equatable, Sendable {
+    /// One exercise on one side: its working sets with the top set, estimated
+    /// max, volume and longest hold (`session`), and the records they set.
+    public struct Line: Identifiable, Equatable, Sendable {
+        public let exercise: String
+        public let side: Side
+        public let session: ExerciseSession
+        public let records: [RecordKind]
+        public var id: String { exercise.lowercased() + "|" + side.rawValue }
+    }
+    public let workout: Workout
+    /// In the order the exercises were first done. Warm-ups alone make no line.
+    public let lines: [Line]
+    /// Highest pain recorded on any set. Nil when none was.
+    public let maxPain: Double?
+    public var workingSets: Int { lines.reduce(0) { $0 + $1.session.sets.count } }
+    public var volumeKg: Double { lines.reduce(0) { $0 + $1.session.volumeKg } }
+    public var records: Int { lines.reduce(0) { $0 + $1.records.count } }
+    public var minutes: Double? { workout.minutes }
+}
+
 /// The numbers one set contributes, worked out once.
 struct SetFacts {
     let set: WorkoutSet
@@ -290,7 +312,7 @@ extension ExerciseSession {
 
 extension AppModel {
     /// Names are compared the way `previousSets` compares them: case and outer spaces do not matter.
-    private static func progressName(_ name: String) -> String {
+    static func progressName(_ name: String) -> String {
         name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
@@ -362,6 +384,29 @@ extension AppModel {
         return book.broken(by: setFacts(set))
     }
 
+    /// One session at a glance, for the sheet shown when it is finished and
+    /// for its detail: each exercise and side with its top set, estimated max
+    /// and volume, and the records it set.
+    public func workoutSummary(_ workout: Workout) -> WorkoutSummary {
+        struct Key: Hashable { let name: String; let side: Side }
+        var order: [Key] = [], grouped: [Key: [WorkoutSet]] = [:]
+        let all = sets(of: workout)
+        for set in all {
+            let key = Key(name: AppModel.progressName(set.exercise), side: set.side)
+            if grouped[key] == nil { order.append(key) }
+            grouped[key, default: []].append(set)
+        }
+        var lines: [WorkoutSummary.Line] = []
+        for key in order {
+            let sets = grouped[key] ?? []
+            guard let session = ExerciseSession(workout: workout, side: key.side, facts: sets.map(setFacts)) else { continue }
+            var records: [RecordKind] = []
+            for set in session.sets { for kind in recordsBroken(by: set) where !records.contains(kind) { records.append(kind) } }
+            lines.append(WorkoutSummary.Line(exercise: sets[0].exercise, side: key.side, session: session, records: records))
+        }
+        return WorkoutSummary(workout: workout, lines: lines, maxPain: all.compactMap(\.pain).max())
+    }
+
     /// One point per finished workout in which the left and right were both
     /// logged, oldest first.
     public func symmetry(exercise: String) -> [SymmetryPoint] {
@@ -394,7 +439,7 @@ extension AppModel {
         let finished = Set(workouts.map(\.id))
         // The latest spelling of each exercise name names the row.
         var names: [String: (day: Day, name: String)] = [:]
-        for set in storedSets where finished.contains(set.workoutID) && inWindow(set.workoutDay) {
+        for set in allSets where finished.contains(set.workoutID) && inWindow(set.workoutDay) {
             let loads = library.pattern(set.pattern)?.links.contains { $0.share >= 0.25 && tissues.contains($0.tissue) } ?? false
             guard loads else { continue }
             let key = AppModel.progressName(set.exercise)
@@ -419,7 +464,7 @@ extension AppModel {
     /// flight west), the same rule the load weeks follow.
     private var progressToday: Day {
         _ = tick
-        let today = Day(importNow, in: importZone)
+        let today = Day(now(), in: zone)
         return max(today, workouts.map(\.startDay).max() ?? today)
     }
 
@@ -428,7 +473,7 @@ extension AppModel {
         let end = progressToday.adding(-7 * max(0, weeksAgo)), start = end.adding(-6)
         let inWeek = Set(workouts.filter { $0.startDay >= start && $0.startDay <= end }.map(\.id))
         var sets = 0, volume = 0.0, regions: [String: Int] = [:]
-        for set in storedSets where inWeek.contains(set.workoutID) && !set.isWarmup {
+        for set in allSets where inWeek.contains(set.workoutID) && !set.isWarmup {
             sets += 1
             volume += setFacts(set).volumeKg
             let prime = (library.pattern(set.pattern)?.links ?? []).filter { $0.role == "prime" }

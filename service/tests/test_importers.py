@@ -236,7 +236,15 @@ def test_app_export_is_idempotent_and_drops_what_the_app_dropped(con, profile, t
 def test_app_export_skips_logs_the_service_reads_itself(con, profile, tmp_path, hevy_csv):
     from rehabit.importers import app
     hevy.import_csv(con, hevy_csv, profile)
-    counts = app.import_export(con, _app_export(tmp_path), profile, skip_prefixes=("hevy:",))
+    # The phone's copy of a Hevy session the CSV does not hold (another day) is kept.
+    counts = app.import_export(con, _app_export(tmp_path), profile)
+    assert counts["skipped_sessions"] == 0 and counts["sessions"] == 2 and counts["sets"] == 5
+    # Its copy of a session the CSV holds (same day and title) is left out.
+    raw = json.loads(_app_export(tmp_path).read_text())
+    for w in raw["workouts"]:
+        if w["id"] == "hevy:abc":
+            w["startDay"] = "2025-03-03"
+    counts = app.import_export(con, _app_export(tmp_path, workouts=raw["workouts"]), profile)
     assert counts["skipped_sessions"] == 1 and counts["sessions"] == 1 and counts["sets"] == 4
     assert con.execute("SELECT COUNT(*) FROM set_entry WHERE source = 'hevy_csv'").fetchone()[0] == 7
 
@@ -344,3 +352,25 @@ def test_app_export_carries_a_recorded_activity_into_the_load(con, profile, tmp_
     bike_quads = con.execute("SELECT dose FROM tissue_load_day WHERE tissue_id = 'quads' AND side = 'left'"
                              " AND day = '2026-11-14'").fetchone()[0]
     assert bike_quads == pytest.approx(20 * 0.25)   # he said the "Cardio" was the bike
+
+
+def test_app_dips_with_no_body_weight_are_counted_as_the_phone_counts_them(con, profile, tmp_path):
+    """Weighted dips, +10 kg then +20 kg, from a phone that holds no body weight.
+    The phone keeps the load unknown and counts both days at ratio 1. The service
+    used to fill in its own profile's weight and read the second day as a jump."""
+    from rehabit import ledger
+    from rehabit.importers import app
+    workouts = [{"id": f"W{i}", "title": "Push", "start": f"2026-03-0{d}T17:00:00.000Z",
+                 "end": f"2026-03-0{d}T18:00:00.000Z", "startDay": f"2026-03-0{d}", "notes": ""}
+                for i, d in enumerate((2, 4))]
+    sets = [{"id": f"S{i}", "workoutID": f"W{i}", "workoutDay": f"2026-03-0{d}", "position": 0,
+             "exercise": "Dip", "pattern": "dip", "side": "both", "kind": "reps", "reps": 10,
+             "loadValue": kg, "loadUnit": "kg", "convention": "bodyweight_plus"}
+            for i, (d, kg) in enumerate(((2, 10), (4, 20)))]
+    app.import_export(con, _app_export(tmp_path, profile={}, workouts=workouts, sets=sets, dailyMetrics=[],
+                                       injuries=[], painChecks=[]), profile)
+    assert [r[0] for r in con.execute("SELECT load_kg FROM set_entry ORDER BY day")] == [None, None]
+    ledger.compute(con)
+    doses = [r[0] for r in con.execute("SELECT dose FROM tissue_load_day WHERE tissue_id = 'triceps'"
+                                       " AND side = 'left' AND dose > 0 ORDER BY day")]
+    assert doses == pytest.approx([10.0, 10.0])

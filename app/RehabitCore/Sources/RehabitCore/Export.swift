@@ -11,7 +11,7 @@ extension AppModel {
             return rounded == rounded.rounded() ? String(Int(rounded)) : String(rounded)
         }
         var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = localZone
+        calendar.timeZone = zone
         let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
         func time(_ date: Date?) -> String {
             guard let date else { return "" }

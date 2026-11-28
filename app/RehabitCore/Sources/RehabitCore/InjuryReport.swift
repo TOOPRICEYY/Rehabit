@@ -111,7 +111,7 @@ extension AppModel {
         var volume: [Day: Double] = [:], otherVolume: [Day: Double] = [:], unweighed: [Day: Int] = [:]
         let finished = Set(workouts.map(\.id)), first = window.end.adding(1 - span)
         let scale = Ledger(library: library)
-        for set in storedSets where finished.contains(set.workoutID) && set.workoutDay >= first && set.workoutDay <= window.end {
+        for set in allSets where finished.contains(set.workoutID) && set.workoutDay >= first && set.workoutDay <= window.end {
             guard library.pattern(set.pattern)?.links.contains(where: { $0.share >= 0.25 && tissues.contains($0.tissue) }) == true
             else { continue }
             let count = max(0, set.kind == .hold ? (set.holdSeconds ?? 0) / 5 : (set.reps ?? 0))
@@ -132,7 +132,7 @@ extension AppModel {
         var answers: [Day: [Double]] = [:], flares: [Day: Double] = [:]
         for check in checks where check.injuryID == injury.id {
             guard let pain = check.pain else { continue }
-            let day = Day(check.answeredAt ?? check.dueAt, in: localZone)
+            let day = Day(check.answeredAt ?? check.dueAt, in: zone)
             if check.moment == .flare { flares[day] = max(flares[day] ?? 0, pain) } else { answers[day, default: []].append(pain) }
         }
         return (0..<span).map { back in
@@ -167,15 +167,15 @@ extension AppModel {
     public func report(for injury: Injury, days: Int = 28) -> InjuryReport {
         let span = max(7, days)
         let line = timeline(for: injury, days: span)
-        let end = line.last?.day ?? Day(clock, in: localZone), start = end.adding(1 - span)
+        let end = line.last?.day ?? Day(now(), in: zone), start = end.adding(1 - span)
         let inPeriod = { (day: Day) in day >= start && day <= end }
-        let mine = checks.filter { $0.injuryID == injury.id && inPeriod(Day($0.answeredAt ?? $0.dueAt, in: localZone)) }
-        let questions = AppModel.standing(mine).filter { $0.dueAt <= clock }
+        let mine = checks.filter { $0.injuryID == injury.id && inPeriod(Day($0.answeredAt ?? $0.dueAt, in: zone)) }
+        let questions = AppModel.standing(mine).filter { $0.dueAt <= now() }
         // "How is it" away from a session: the morning and daily answers.
         func resting(_ from: Day, _ to: Day) -> Double? {
             let values = questions.filter { $0.moment == .baseline || $0.moment == .nextMorning }
                 .filter { check in
-                    let day = Day(check.answeredAt ?? check.dueAt, in: localZone)
+                    let day = Day(check.answeredAt ?? check.dueAt, in: zone)
                     return day >= from && day <= to
                 }.compactMap(\.pain)
             return values.isEmpty ? nil : values.reduce(0, +) / Double(values.count)
@@ -197,7 +197,7 @@ extension AppModel {
         let tissues = Set(injury.tissues)
         let finished = Dictionary(workouts.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var names: [String: String] = [:]
-        for set in storedSets where finished[set.workoutID] != nil && inPeriod(set.workoutDay)
+        for set in allSets where finished[set.workoutID] != nil && inPeriod(set.workoutDay)
             && !set.side.bodySides.filter({ injury.side.bodySides.contains($0) }).isEmpty {
             let loads = library.pattern(set.pattern)?.links.contains { $0.share >= 0.25 && tissues.contains($0.tissue) } ?? false
             if loads { names[AppModel.normal(set.exercise)] = set.exercise }
@@ -236,7 +236,7 @@ extension AppModel {
             recentPain: resting(end.adding(-6), end), earlierPain: resting(end.adding(-13), end.adding(-7)),
             answered: questions.filter { $0.pain != nil }.count,
             skipped: questions.filter { $0.pain == nil && $0.skippedAt != nil }.count,
-            missed: questions.filter { $0.isOpen && $0.dueAt.addingTimeInterval(AppModel.window($0.moment)) < clock }.count,
+            missed: questions.filter { $0.isOpen && $0.dueAt.addingTimeInterval(AppModel.window($0.moment)) < now() }.count,
             flares: mine.filter { $0.moment == .flare }.sorted { $0.dueAt < $1.dueAt },
             weeklyLoad: weeks.map { $0.reduce(0) { $0 + $1.load } },
             weeklyOtherLoad: injury.side == .both ? nil : weeks.map { $0.reduce(0) { $0 + ($1.otherLoad ?? 0) } },
@@ -263,7 +263,7 @@ extension AppModel {
             // One level down: the injury's title sits under the document's.
             return lines.map { $0.hasPrefix("#") ? "#" + $0 : $0 }.joined(separator: "\n")
         }
-        let end = Day(clock, in: localZone)
+        let end = Day(now(), in: zone)
         return (["# Injury report, \(end.readable)", ""] + [parts.joined(separator: "\n\n")] + ["", closing]).joined(separator: "\n")
     }
 
@@ -327,7 +327,7 @@ extension AppModel {
                 for flare in r.flares {
                     let about = [flare.context, flare.painType?.rawValue, flare.notes.isEmpty ? nil : flare.notes]
                         .compactMap { $0 }.joined(separator: "; ")
-                    out.append("  - \(Day(flare.dueAt, in: localZone).readable): \(n(flare.pain ?? 0))\(about.isEmpty ? "" : " (\(about))")")
+                    out.append("  - \(Day(flare.dueAt, in: zone).readable): \(n(flare.pain ?? 0))\(about.isEmpty ? "" : " (\(about))")")
                 }
             }
         }

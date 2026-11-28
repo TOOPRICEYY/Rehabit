@@ -16,8 +16,8 @@ extension AppModel {
         for i in routine.items.indices where routine.items[i].group.map({ (members[$0] ?? 0) < 2 }) ?? false {
             routine.items[i].group = nil
         }
-        routine.updatedAt = clock
-        attempt { try storeRoutine(routine) }
+        routine.updatedAt = now()
+        attempt { try store.save(routine) }
         reload()
     }
 
@@ -29,7 +29,7 @@ extension AppModel {
     }
 
     public func deleteRoutine(id: String) {
-        attempt { try removeRoutine(id: id) }
+        attempt { try store.delete(Routine.self, id: id, at: now()) }
         reload()
     }
 
@@ -50,7 +50,7 @@ extension AppModel {
                                group: groups.firstIndex { $0.contains(block.exercise) },
                                tempo: block.sets.first { !$0.isWarmup && $0.tempo != nil }?.tempo)
         }
-        return Routine(name: name ?? workout.title, items: items, updatedAt: clock)
+        return Routine(name: name ?? workout.title, items: items, updatedAt: now())
     }
 
     /// Starts a workout from a routine: every exercise with its rounds laid
@@ -61,8 +61,8 @@ extension AppModel {
         guard layOut(routine) else { return false }
         changeActive { $0.routineID = routine.id }
         var used = routine
-        used.lastUsed = clock
-        attempt { try storeRoutine(used) }
+        used.lastUsed = now()
+        attempt { try store.save(used) }
         reload()
         return true
     }
