@@ -212,43 +212,6 @@ struct RecordsSection: View {
     }
 }
 
-/// Every exercise ever logged, most recent first.
-struct ExercisesListView: View {
-    @Environment(AppModel.self) private var model
-    @State private var search = ""
-
-    var body: some View {
-        let names = exercises()
-        List(names.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }, id: \.name) { item in
-            NavigationLink {
-                ExerciseHistoryView(exercise: item.name)
-            } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.name)
-                    Text("\(Format.count(item.sessions, "session")) · last \(Format.day(item.last))").font(.caption).foregroundStyle(.secondary)
-                }
-            }
-        }
-        .searchable(text: $search)
-        .navigationTitle("Exercises")
-    }
-
-    private func exercises() -> [(name: String, sessions: Int, last: Day)] {
-        var seen: [String: (Set<String>, Day)] = [:]
-        for workout in model.workouts {
-            for set in model.sets(of: workout) {
-                var entry = seen[set.exercise] ?? ([], workout.startDay)
-                entry.0.insert(workout.id)
-                entry.1 = max(entry.1, workout.startDay)
-                seen[set.exercise] = entry
-            }
-        }
-        // Most recently done first; on the same day, by name.
-        return seen.map { (name: $0.key, sessions: $0.value.0.count, last: $0.value.1) }
-            .sorted { ($0.last, $1.name) > ($1.last, $0.name) }
-    }
-}
-
 // MARK: - Records in the live workout
 
 extension RecordKind {
@@ -377,44 +340,5 @@ struct SettlingSection: View {
         }
         parts.append("\(s.answered) of \(s.asked) answered")
         return parts.joined(separator: " · ")
-    }
-}
-
-// MARK: - Workouts tab: this week
-
-struct WeekHeader: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        let week = model.weekSummary()
-        let streak = model.weeklyStreak()
-        let unit = model.profile.unit
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 18) {
-                stat("\(week.sessions)", week.sessions == 1 ? "session" : "sessions")
-                stat("\(week.workingSets)", "working sets")
-                stat(Format.weight(week.volumeKg, unit, decimals: false), "volume")
-            }
-            if week.effortSessions > 0 {
-                Text("Session load \(Int(week.sessionLoad.rounded()).formatted()) effort × minutes, from \(week.effortSessions) of \(Format.count(week.sessions, "session"))")
-                    .font(.caption)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if !week.setsByRegion.isEmpty {
-                Text(week.setsByRegion.sorted { $0.value > $1.value }.map { "\($0.key) \($0.value)" }.joined(separator: " · "))
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            if streak > 1 {
-                Label("\(streak) weeks in a row with a session", systemImage: "calendar").font(.caption)
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private func stat(_ value: String, _ label: String) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(value).font(.title3.weight(.semibold).monospacedDigit())
-            Text(label).font(.caption).foregroundStyle(.secondary)
-        }
     }
 }

@@ -1,112 +1,131 @@
 import RehabitCore
 import SwiftUI
 
-/// The history as a month: which days had sessions, the highest pain answered
-/// each day, and flare-ups. Tapping a day lists its workouts.
-struct CalendarView: View {
+/// The history as a month, inside Train: which days had sessions, the highest
+/// pain answered each day, and flare-ups. Swipe or use the arrows to change
+/// month. Today is chosen to begin with, and the chosen day's sessions and pain
+/// show under the grid. Days still to come cannot be chosen.
+struct MonthSections: View {
     @Environment(AppModel.self) private var model
-    @State private var year: Int
-    @State private var month: Int
+    let tallies: [String: WorkoutTally]
+    /// Months back from this one: 0 is this month. Kept as an offset, not a fixed
+    /// year and month, so the view follows the date after midnight.
+    @State private var monthsBack = 0
     @State private var selected: Day?
 
-    init() {
-        let today = Day(Date()).components
-        _year = State(initialValue: today.year)
-        _month = State(initialValue: today.month)
-    }
-
     var body: some View {
+        let today = Day(Date())
+        let (year, month) = Self.month(monthsBack, from: today)
         let days = model.calendar(year: year, month: month)
-        let selectedDay = days.first { $0.day == selected }
-        List {
-            Section {
-                header
-                    .listRowSeparator(.hidden)
-                MonthGrid(days: days, selected: $selected)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 8, bottom: 8, trailing: 8))
-            } footer: {
-                legend
-            }
-            Section {
-                MonthSummary(days: days)
-            }
-            if let selectedDay {
-                DaySection(day: selectedDay)
-            } else {
-                Section {
-                    Text("Tap a day to see what was logged on it.").foregroundStyle(.secondary)
-                }
-            }
+        // Today is chosen until another day is; in another month, nothing is.
+        let chosen = selected ?? (monthsBack == 0 ? today : nil)
+        let chosenDay = days.first { $0.day == chosen }
+        Section {
+            header(year: year, month: month)
+                .listRowSeparator(.hidden)
+            MonthGrid(days: days, today: today, selected: chosen) { selected = $0 }
+                .listRowInsets(EdgeInsets(top: 4, leading: 8, bottom: 8, trailing: 8))
+                .contentShape(Rectangle())
+                .gesture(swipe)
+                .accessibilityIdentifier("calendar-grid")
+            MonthSummary(days: days)
         }
-        .navigationTitle("Calendar")
-        .navigationBarTitleDisplayMode(.inline)
+        if let chosenDay {
+            DaySection(day: chosenDay, tallies: tallies, isToday: chosenDay.day == today)
+        }
     }
 
-    private var monthTitle: String { Day(year: year, month: month, day: 1).readableMonth }
-
-    private var isCurrentMonth: Bool {
-        let today = Day(Date()).components
-        return today.year == year && today.month == month
+    /// Left for the next month, right for the one before.
+    private var swipe: some Gesture {
+        DragGesture(minimumDistance: 24)
+            .onEnded { value in
+                let dx = value.translation.width, dy = value.translation.height
+                guard abs(dx) > 50, abs(dx) > abs(dy) * 1.5 else { return }
+                step(dx < 0 ? 1 : -1)
+            }
     }
 
-    private var header: some View {
+    /// The year and month `back` months before today's.
+    static func month(_ back: Int, from today: Day) -> (Int, Int) {
+        let c = today.components
+        let index = c.year * 12 + (c.month - 1) - back
+        return (index / 12, index % 12 + 1)
+    }
+
+    private func header(year: Int, month: Int) -> some View {
         HStack {
             Button { step(-1) } label: {
                 Image(systemName: "chevron.left").frame(minWidth: 44, minHeight: 44)
             }
             .accessibilityLabel("Previous month")
             Spacer()
-            Text(monthTitle)
-                .font(.headline)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("calendar-month")
+            HStack(spacing: 6) {
+                Text(Day(year: year, month: month, day: 1).readableMonth)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("calendar-month")
+                CalendarLegendButton()
+            }
             Spacer()
             Button { step(1) } label: {
                 Image(systemName: "chevron.right").frame(minWidth: 44, minHeight: 44)
             }
             .accessibilityLabel("Next month")
-            .disabled(isCurrentMonth)
+            .disabled(monthsBack == 0)
         }
         .buttonStyle(.borderless)
     }
 
-    private var legend: some View {
-        // In a row when it fits, one under another at large text sizes.
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 14) { legendItems }
-            VStack(alignment: .leading, spacing: 4) { legendItems }
-        }
-        .font(.caption)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("A dot marks a day with a session, a number is the highest pain answered that day, and a bolt marks a flare-up.")
-    }
-
-    @ViewBuilder private var legendItems: some View {
-        Group {
-            HStack(spacing: 4) {
-                Circle().fill(Color.accentColor).frame(width: 7, height: 7)
-                Text("Session")
-            }
-            HStack(spacing: 4) {
-                Text("3").font(.caption2.weight(.semibold).monospacedDigit())
-                Text("Highest pain answered")
-            }
-            HStack(spacing: 4) {
-                Image(systemName: "bolt.fill").foregroundStyle(.orange)
-                Text("Flare-up")
-            }
-        }
-        .fixedSize()
-    }
-
     private func step(_ by: Int) {
-        var m = month + by, y = year
-        if m < 1 { m = 12; y -= 1 }
-        if m > 12 { m = 1; y += 1 }
-        month = m; year = y
+        let next = monthsBack - by
+        guard next >= 0 else { return }
+        withAnimation(.snappy) { monthsBack = next }
         selected = nil
+    }
+}
+
+/// An (i) beside the month that shows what the marks on a day mean.
+private struct CalendarLegendButton: View {
+    @State private var open = false
+
+    var body: some View {
+        Button { open = true } label: {
+            Image(systemName: "info.circle").imageScale(.medium)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("What the marks mean")
+        .accessibilityIdentifier("calendar-legend")
+        .popover(isPresented: $open) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Circle().fill(Color.accentColor).frame(width: 8, height: 8).frame(width: 24)
+                    Text("A session")
+                }
+                HStack(spacing: 8) {
+                    Text("3").font(.caption2.weight(.semibold).monospacedDigit())
+                        .padding(.horizontal, 4)
+                        .background(Palette.pain(3).opacity(0.25), in: Capsule())
+                        .frame(width: 24)
+                    Text("Highest pain answered")
+                }
+                HStack(spacing: 8) {
+                    Image(systemName: "bolt.fill").foregroundStyle(.orange).frame(width: 24)
+                    Text("A flare-up")
+                }
+                HStack(spacing: 8) {
+                    RoundedRectangle(cornerRadius: 5).fill(Color.accentColor.opacity(0.25)).frame(width: 20, height: 16)
+                        .frame(width: 24)
+                    Text("Shaded by how hard the session was")
+                }
+            }
+            .font(.subheadline)
+            .padding(16)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(idealWidth: 280)
+            .presentationCompactAdaptation(.popover)
+        }
     }
 }
 
@@ -132,7 +151,9 @@ private struct MonthSummary: View {
 /// The days of a month in weeks, starting on the locale's first weekday.
 private struct MonthGrid: View {
     let days: [CalendarDay]
-    @Binding var selected: Day?
+    let today: Day
+    let selected: Day?
+    let choose: (Day) -> Void
 
     private var calendar: Foundation.Calendar { .current }
 
@@ -155,8 +176,9 @@ private struct MonthGrid: View {
                 Color.clear.frame(height: 1).accessibilityHidden(true)
             }
             ForEach(days) { day in
-                DayCell(day: day, isSelected: selected == day.day, isToday: day.day == Day(Date())) {
-                    selected = selected == day.day ? nil : day.day
+                DayCell(day: day, isSelected: selected == day.day, isToday: day.day == today,
+                        isFuture: day.day > today) {
+                    choose(day.day)
                 }
             }
         }
@@ -175,8 +197,10 @@ private struct DayCell: View {
     let day: CalendarDay
     let isSelected: Bool
     let isToday: Bool
+    let isFuture: Bool
     let tap: () -> Void
     @ScaledMetric(relativeTo: .body) private var height: CGFloat = 58
+    @ScaledMetric(relativeTo: .callout) private var circle: CGFloat = 30
 
     var body: some View {
         Button(action: tap) {
@@ -184,7 +208,9 @@ private struct DayCell: View {
                 Text("\(day.day.components.day)")
                     .font(.callout.monospacedDigit().weight(isToday ? .bold : .regular))
                     .foregroundStyle(isSelected ? Color.white : Color.primary)
-                    .frame(minWidth: 28, minHeight: 28)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .frame(width: circle, height: circle)
                     .background {
                         if isSelected {
                             Circle().fill(Color.accentColor)
@@ -219,50 +245,56 @@ private struct DayCell: View {
                 .frame(minHeight: 14)
             }
             .frame(maxWidth: .infinity, minHeight: height)
+            .background {
+                // Tinted by the day's hardest session: stronger for a harder one.
+                if let effort = day.effort {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.accentColor.opacity(0.06 + min(max(effort, 0), 10) / 10 * 0.24))
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         // Days still to come have nothing to show yet.
-        .disabled(day.day > Day(Date()))
-        .opacity(day.day > Day(Date()) ? 0.35 : 1)
+        .opacity(isFuture ? 0.35 : 1)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier("calendar-day-\(day.day.description)")
+        .disabled(isFuture)
     }
 
     /// "Nov 12: 1 session, pain 3, flare-up".
     private var label: String {
-        let c = day.day.components
-        let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
         var parts: [String] = []
         if !day.workouts.isEmpty { parts.append(Format.count(day.workouts.count, "session")) }
+        if let effort = day.effort { parts.append("effort \(Format.number(effort))") }
         if let pain = day.painHigh { parts.append("pain \(Format.number(pain))") }
         let worst = day.flareHigh.map { " up to \(Format.number($0))" } ?? ""
         if day.flares == 1 { parts.append("flare-up\(worst)") } else if day.flares > 1 { parts.append("\(day.flares) flare-ups\(worst)") }
         if parts.isEmpty { parts.append("nothing logged") }
-        return "\(months[c.month - 1]) \(c.day)\(isToday ? ", today" : ""): " + parts.joined(separator: ", ")
+        let date = day.day.start().formatted(.dateTime.month(.abbreviated).day())
+        return "\(date)\(isToday ? ", today" : ""): " + parts.joined(separator: ", ")
     }
 }
 
-/// What was logged on one day: its workouts, to open, and its pain.
+/// What was logged on one day: its sessions, to open, and its pain.
 private struct DaySection: View {
     @Environment(AppModel.self) private var model
     let day: CalendarDay
+    let tallies: [String: WorkoutTally]
+    let isToday: Bool
 
     var body: some View {
         Section {
             if day.isEmpty {
-                Text("Nothing logged.").foregroundStyle(.secondary)
+                Text("Nothing logged").foregroundStyle(.secondary)
             }
             ForEach(day.workouts) { workout in
                 NavigationLink {
                     WorkoutDetailView(workout: workout)
                 } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(workout.title)
-                        Text(detail(workout)).font(.caption).foregroundStyle(.secondary)
-                    }
+                    WorkoutRow(workout: workout, tally: tallies[workout.id], unit: model.profile.unit, showsWeekday: false)
                 }
             }
             if let pain = day.painHigh {
@@ -280,15 +312,7 @@ private struct DaySection: View {
                 }
             }
         } header: {
-            Text(day.day.readable)
+            Text(isToday ? "Today" : day.day.readable)
         }
-    }
-
-    private func detail(_ workout: Workout) -> String {
-        var parts = [workout.start.formatted(date: .omitted, time: .shortened),
-                     Format.count(model.sets(of: workout).count, "set")]
-        if let minutes = workout.minutes, minutes >= 1 { parts.append("\(Int(minutes)) min") }
-        if let effort = workout.effort { parts.append("effort \(Format.number(effort))") }
-        return parts.joined(separator: " · ")
     }
 }

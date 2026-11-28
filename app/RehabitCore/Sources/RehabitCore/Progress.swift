@@ -470,7 +470,12 @@ extension AppModel {
 
     /// The seven days ending today, or `weeksAgo` whole weeks before.
     public func weekSummary(weeksAgo: Int = 0) -> WeekSummary {
-        let end = progressToday.adding(-7 * max(0, weeksAgo)), start = end.adding(-6)
+        let end = progressToday.adding(-7 * max(0, weeksAgo))
+        return weekSummary(from: end.adding(-6), to: end)
+    }
+
+    /// The same numbers for any run of days, such as a calendar week.
+    public func weekSummary(from start: Day, to end: Day) -> WeekSummary {
         let inWeek = Set(workouts.filter { $0.startDay >= start && $0.startDay <= end }.map(\.id))
         var sets = 0, volume = 0.0, regions: [String: Int] = [:]
         for set in allSets where inWeek.contains(set.workoutID) && !set.isWarmup {

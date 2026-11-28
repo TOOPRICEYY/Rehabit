@@ -52,7 +52,9 @@ final class RoundOneTests: XCTestCase {
         app.openTab("Train")
         sleep(1)
         shot("10-week")
-        app.buttons["Exercises"].tap()
+        let search = app.searchFields.firstMatch
+        if !search.waitForExistence(timeout: 3) { app.swipeDown() }
+        search.tap()
         sleep(1)
         shot("11-exercises")
         let ext = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Single-Leg Extension'")).firstMatch
@@ -62,6 +64,11 @@ final class RoundOneTests: XCTestCase {
         app.swipeUp()
         sleep(1)
         shot("13-history-more")
+        // Leave the search, which hides the tab bar while it is open.
+        app.navigationBars.buttons.firstMatch.tap()
+        for name in ["Close", "Cancel"] where app.buttons[name].exists { app.buttons[name].tap(); break }
+        // Scrolling down shrank the tab bar to one button; scrolling up brings it back.
+        if !app.tabBars.buttons["Rehab"].waitForExistence(timeout: 2) { app.swipeDown() }
 
         app.openTab("Rehab")
         let quad = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Left quad strain'")).firstMatch

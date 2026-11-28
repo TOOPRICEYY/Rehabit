@@ -1,21 +1,31 @@
 import RehabitCore
 import SwiftUI
 
-enum RoutineFormat {
-    static func mode(_ raw: String) -> String {
-        switch SideMode(rawValue: raw) {
+extension SideMode {
+    /// "Together", "Each side", "Left only", "Right only".
+    var title: String {
+        switch self {
         case .together: return "Together"
         case .perSide: return "Each side"
         case .leftOnly: return "Left only"
         case .rightOnly: return "Right only"
-        case nil: return raw
         }
     }
+}
 
-    /// "Nov 15, 2026", or "Not used yet".
-    static func lastUsed(_ routine: Routine) -> String {
-        guard let date = routine.lastUsed else { return "Not used yet" }
-        return "Last used \(Day(date).readable)"
+enum RoutineFormat {
+    static func mode(_ raw: String) -> String { SideMode(rawValue: raw)?.title ?? raw }
+
+    /// "Last done today", "Last done 4 days ago", "Last done Nov 15", or "Not done yet".
+    static func lastDone(_ routine: Routine, today: Day = Day(Date())) -> String {
+        guard let date = routine.lastUsed else { return "Not done yet" }
+        let days = today.days(since: Day(date))
+        switch days {
+        case ..<1: return "Last done today"
+        case 1: return "Last done yesterday"
+        case 2..<14: return "Last done \(days) days ago"
+        default: return "Last done \(Format.day(Day(date)))"
+        }
     }
 
     /// Superset groups shown as letters, A for the lowest number in use.
@@ -54,27 +64,27 @@ struct RoutinesView: View {
 
     var body: some View {
         List {
-            Section {
-                if model.routines.isEmpty {
-                    Text("No routines yet")
-                        .foregroundStyle(.secondary)
-                }
-                ForEach(model.routines) { routine in
-                    row(routine)
-                        .swipeActions {
-                            Button("Delete", systemImage: "trash", role: .destructive) { deleting = routine }
-                        }
-                }
-            } footer: {
-                if !model.routines.isEmpty {
-                    Text("Each set starts from what was done in the last session of that exercise.")
+            ForEach(model.routines) { routine in
+                row(routine)
+                    .swipeActions {
+                        Button("Delete", systemImage: "trash", role: .destructive) { deleting = routine }
+                    }
+            }
+        }
+        .overlay {
+            if model.routines.isEmpty {
+                ContentUnavailableView {
+                    Label("No routines yet", systemImage: "list.bullet.clipboard")
+                } actions: {
+                    Button("New routine") { editing = newRoutine() }
+                        .buttonStyle(.borderedProminent)
                 }
             }
         }
         .navigationTitle("Routines")
         .toolbar {
             Button {
-                editing = Routine(name: "", items: [])
+                editing = newRoutine()
             } label: {
                 Label("New routine", systemImage: "plus")
             }
@@ -93,6 +103,8 @@ struct RoutinesView: View {
         }
     }
 
+    private func newRoutine() -> Routine { Routine(name: "", items: []) }
+
     private func row(_ routine: Routine) -> some View {
         HStack(spacing: 12) {
             Button {
@@ -100,7 +112,7 @@ struct RoutinesView: View {
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(routine.name).font(.headline).foregroundStyle(Color(uiColor: .label))
-                    Text("\(Format.count(routine.items.count, "exercise")) · \(RoutineFormat.lastUsed(routine))")
+                    Text("\(Format.count(routine.items.count, "exercise")) · \(RoutineFormat.lastDone(routine))")
                         .font(.subheadline).foregroundStyle(Color(uiColor: .secondaryLabel))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -109,15 +121,11 @@ struct RoutinesView: View {
             .buttonStyle(.borderless)
             .accessibilityElement(children: .combine)
             .accessibilityHint("Opens the routine to change it")
-            Button("Start") { start(routine) }
+            Button("Start") { live.start(routine: routine) }
                 .buttonStyle(.borderedProminent)
                 .accessibilityLabel("Start \(routine.name)")
         }
         .padding(.vertical, 2)
-    }
-
-    private func start(_ routine: Routine) {
-        live.start(routine: routine)
     }
 }
 
@@ -166,10 +174,6 @@ struct RoutineEditor: View {
                     Button { picking = true } label: { Label("Add exercise", systemImage: "plus.circle") }
                 } header: {
                     Text("Exercises")
-                } footer: {
-                    if draft.items.count > 1 {
-                        Text("Press and hold an exercise to drag it into a new place. Swipe left to remove it.")
-                    }
                 }
                 if !isNew {
                     Section {
@@ -251,8 +255,6 @@ struct RoutineItemEditor: View {
                 }
                 .accessibilityLabel("Warm-ups")
                 .accessibilityValue("\(item.wrappedValue.warmups)")
-            } footer: {
-                Text("Warm-up rounds come before the working rounds.")
             }
             RoutineTargetSection(item: item)
             Section {
@@ -261,10 +263,14 @@ struct RoutineItemEditor: View {
                         Text(RoutineFormat.mode(mode.rawValue)).tag(mode.rawValue)
                     }
                 }
-                Picker("Rest after a set", selection: item.restSeconds) {
-                    Text("Default (\(Format.restLength(defaultRest)))").tag(Int?.none)
-                    ForEach(Array(Set(RoutineFormat.restChoices + [item.wrappedValue.restSeconds ?? 0])).sorted(), id: \.self) {
-                        Text(Format.restLength($0)).tag(Int?.some($0))
+                // A routine follows the rest set for each exercise. A rest saved here
+                // before stays changeable, so it can be put back to the default.
+                if let saved = item.wrappedValue.restSeconds {
+                    Picker("Rest after a set", selection: item.restSeconds) {
+                        Text("Default (\(Format.restLength(defaultRest)))").tag(Int?.none)
+                        ForEach(Array(Set(RoutineFormat.restChoices + [saved])).sorted(), id: \.self) {
+                            Text(Format.restLength($0)).tag(Int?.some($0))
+                        }
                     }
                 }
                 Picker("Superset", selection: item.group) {
@@ -274,8 +280,6 @@ struct RoutineItemEditor: View {
                     }
                     Text("New superset").tag(Int?.some(nextGroup))
                 }
-            } footer: {
-                Text("Exercises in the same superset are done back to back.")
             }
             Section("Notes") {
                 TextField("Notes", text: item.notes, axis: .vertical).lineLimit(2...6)
@@ -351,9 +355,6 @@ private struct RoutineTargetSection: View {
             }
         } header: {
             Text("Target")
-        } footer: {
-            Text(isHold ? "Leave the target empty to start each hold from last time."
-                 : "Leave the target empty to start each set from last time. Tempo is seconds lowering, paused at the bottom, lifting and paused at the top.")
         }
         .onAppear { tempoText = item.tempo ?? ""; savedTempo = item.tempo }
         .onChange(of: tempoText) { _, typed in

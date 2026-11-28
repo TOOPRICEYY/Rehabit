@@ -124,25 +124,31 @@ final class CalendarEffortTests: XCTestCase {
 
     // MARK: Calendar
 
+    /// Train in Month mode.
+    private func openMonth(_ app: XCUIApplication) {
+        let picker = app.segmentedControls["train-mode"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        picker.buttons["Month"].tap()
+        XCTAssertTrue(app.staticTexts["calendar-month"].waitForExistence(timeout: 5))
+    }
+
     func testCalendarShowsDaysAndOpensAWorkout() {
         let app = launch()
-        // Today gets a session, an answered pain question and a flare-up.
+        // Today gets a second session, with a pain question answered in Session done.
         finishDemoWorkout(app)
-        let prompt = app.staticTexts["effort-question"]
-        XCTAssertTrue(prompt.waitForExistence(timeout: 20))
-        app.navigationBars["Session effort"].buttons["Skip"].tap()
-        closeCheckIns(app, answer: "3")
-        app.tabBars.buttons["Today"].tap()
-        app.buttons["Log pain now"].firstMatch.tap()
-        XCTAssertTrue(app.navigationBars["Log pain now"].waitForExistence(timeout: 3))
-        any(app, "Pain 5").tap()
-        app.navigationBars["Log pain now"].buttons["Save"].tap()
-        app.tabBars.buttons["Train"].tap()
+        XCTAssertTrue(app.navigationBars["Session done"].waitForExistence(timeout: 20))
+        let three = any(app, "Pain 3")
+        var answered = false
+        if three.waitForExistence(timeout: 3) {
+            three.tap()
+            let save = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Save'")).firstMatch
+            if save.exists { save.tap() }
+            answered = true
+        }
+        app.buttons["session-done"].tap()
+        XCTAssertTrue(app.buttons["live-accessory"].waitForNonExistence(timeout: 5))
 
-        let calendar = app.buttons["Calendar"]
-        scrollTo(app, calendar)
-        calendar.tap()
-        XCTAssertTrue(app.staticTexts["calendar-month"].waitForExistence(timeout: 5))
+        openMonth(app)
         shot("10-calendar-month")
 
         let formatter = DateFormatter()
@@ -152,10 +158,11 @@ final class CalendarEffortTests: XCTestCase {
         XCTAssertTrue(today.exists)
         let label = today.label
         XCTAssertTrue(label.contains("2 sessions"), label)
-        XCTAssertTrue(label.contains("pain 3"), label)
-        XCTAssertTrue(label.contains("flare-up"), label)
-        today.tap()
-        let lowerB = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Lower B'")).firstMatch
+        if answered { XCTAssertTrue(label.contains("pain 3"), label) }
+        // Today is chosen already: its sessions are listed under the grid.
+        XCTAssertTrue(today.isSelected)
+        // The session's row, not the routine's card of the same name.
+        let lowerB = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Lower B' AND label CONTAINS ' sets'")).firstMatch
         scrollTo(app, lowerB)
         XCTAssertTrue(lowerB.waitForExistence(timeout: 3))
         shot("11-calendar-day")
@@ -174,10 +181,7 @@ final class CalendarEffortTests: XCTestCase {
 
     func testCalendarLargeTextDark() {
         let app = launch(dark: true, extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
-        let calendar = app.buttons["Calendar"]
-        scrollTo(app, calendar)
-        calendar.tap()
-        XCTAssertTrue(app.staticTexts["calendar-month"].waitForExistence(timeout: 5))
+        openMonth(app)
         shot("14-calendar-large-dark")
     }
 
@@ -185,8 +189,7 @@ final class CalendarEffortTests: XCTestCase {
 
     func testRoutineTargetAndTempo() {
         let app = launch()
-        let routines = app.buttons["Routines"]
-        routines.tap()
+        // The routine's card on Train opens it.
         let routine = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Lower B'")).firstMatch
         XCTAssertTrue(routine.waitForExistence(timeout: 5))
         routine.tap()

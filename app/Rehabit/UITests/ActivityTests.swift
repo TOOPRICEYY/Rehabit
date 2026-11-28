@@ -15,6 +15,16 @@ final class ActivityTests: XCTestCase {
         add(a)
     }
 
+    /// The live workout's bar sits above the tab bar: a row under it counts as
+    /// hittable, but the tap opens the workout. Scroll until the row is above it.
+    private func clearOfAccessory(_ app: XCUIApplication, _ row: XCUIElement) {
+        let bar = app.buttons["live-accessory"]
+        for _ in 0..<3 where bar.exists && row.frame.maxY > bar.frame.minY - 8 {
+            app.swipeUp(velocity: .slow)
+        }
+        sleep(1)    // a tap while the list still glides only stops it
+    }
+
     func testARunFromTheWatch() {
         XCUIDevice.shared.appearance = .light
         let app = XCUIApplication()
@@ -27,6 +37,7 @@ final class ActivityTests: XCTestCase {
         XCTAssertTrue(row.label.contains("Running"), row.label)
         XCTAssertTrue(row.label.contains("31 min"), row.label)
         shot("01-list")
+        clearOfAccessory(app, row)
         row.tap()
         XCTAssertTrue(app.staticTexts["Distance"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Heart rate"].exists)
@@ -53,6 +64,8 @@ final class ActivityTests: XCTestCase {
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Cardio'")).firstMatch
         for _ in 0..<8 where !(row.exists && row.isHittable) { app.swipeUp() }
         XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.label.contains("not counted"), row.label)
+        clearOfAccessory(app, row)
         row.tap()
         let line = app.descendants(matching: .any)["activity-load"]
         XCTAssertTrue(line.waitForExistence(timeout: 5))
@@ -79,16 +92,24 @@ final class ActivityTests: XCTestCase {
         app.launchArguments = ["-demo-workout"]
         app.launch()
         app.tabBars.buttons["Train"].tap()
-        app.buttons["Log an activity"].tap()
+        // In Train's + menu.
+        app.buttons["train-add"].tap()
+        app.buttons["Log activity"].tap()
         XCTAssertTrue(app.navigationBars["Log an activity"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.navigationBars.buttons["Save"].isEnabled, "a kind is needed")
         app.descendants(matching: .any)["log-activity-kind"].firstMatch.tap()
         let pickleball = app.buttons["Pickleball"].firstMatch
         XCTAssertTrue(pickleball.waitForExistence(timeout: 3))
         pickleball.tap()
+        // Over 220 steps a minute for the hour: a note, and Save waits.
         let steps = app.textFields["Steps"].firstMatch
         steps.tap()
-        steps.typeText("4600")
+        steps.typeText("99000")
+        XCTAssertTrue(app.descendants(matching: .any)["log-activity-steps-note"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.navigationBars.buttons["Save"].isEnabled)
+        shot("19-steps-note")
+        steps.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 6) + "4600")
+        XCTAssertFalse(app.descendants(matching: .any)["log-activity-steps-note"].exists)
         let hr = app.textFields["Average heart rate"].firstMatch
         hr.tap()
         hr.typeText("120")

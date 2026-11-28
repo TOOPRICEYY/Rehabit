@@ -122,6 +122,7 @@ struct RatioBar: View {
 /// The ideas the app needs to explain, each in one place behind an (i).
 enum Explanation: String, Identifiable {
     case effectiveReps, usualWeek, limits, activityLoad, sameAsLast, stepWeighting, weightMoved, recoveryRange
+    case sessionLoad
     var id: String { rawValue }
 
     var title: String {
@@ -134,6 +135,7 @@ enum Explanation: String, Identifiable {
         case .stepWeighting: "Steps and heart rate"
         case .weightMoved: "Weight moved"
         case .recoveryRange: "Your usual range"
+        case .sessionLoad: "Session load"
         }
     }
 
@@ -155,6 +157,8 @@ enum Explanation: String, Identifiable {
             "Load × reps of the sets that load the injury, in your unit, the same on both sides. A 5-second hold counts as a rep; a load shared by both sides counts half for each."
         case .recoveryRange:
             "Each line is the last five weeks. The band is your usual range: the middle 80 percent of the 28 days before this week. A reading is marked when this week's average is outside it. It describes; it does not say whether to train."
+        case .sessionLoad:
+            "How hard each session felt (0 to 10) times its minutes, added up over the week. Only sessions given an effort count, so it is shown once at least half of them have one."
         }
     }
 }
