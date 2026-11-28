@@ -231,6 +231,14 @@ struct ActivitySection: View {
                     .font(.subheadline)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("activity-load")
+                // Which active injuries this session's load reaches.
+                let reached = injuriesLoaded(by: load.pattern)
+                if load.effectiveReps >= 0.5, !reached.isEmpty {
+                    Label("Loads \(reached.map(\.label).joined(separator: ", "))", systemImage: "bandage.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(Palette.injury)
+                        .accessibilityIdentifier("activity-injury")
+                }
             }
             Menu {
                 Picker("Counts as", selection: Binding(get: { activity.countsAs ?? "" }, set: { choose($0.isEmpty ? nil : $0) })) {
@@ -276,10 +284,18 @@ struct ActivitySection: View {
         }
     }
 
+    /// Active injuries with a tissue the pattern loads at a quarter share or more.
+    private func injuriesLoaded(by pattern: String?) -> [Injury] {
+        guard let links = model.library.pattern(pattern)?.links else { return [] }
+        let tissues = Set(links.filter { $0.share >= 0.25 }.map(\.tissue))
+        return model.injuries.filter { $0.isActive && !tissues.isDisjoint(with: $0.tissues) }
+    }
+
     /// One plain line on what the session counts as. No verdicts.
     private func loadLine(_ load: (pattern: String?, effectiveReps: Double, tissue: Tissue?)) -> String {
         if load.effectiveReps >= 0.5, let tissue = load.tissue {
-            return "Counts as load: about \(Int(load.effectiveReps.rounded())) effective reps on the \(tissue.name.lowercased())"
+            let reps = max(1, Int(load.effectiveReps.rounded()))
+            return "Counts as load: about \(reps) effective \(reps == 1 ? "rep" : "reps") on the \(tissue.name.lowercased())"
         }
         if load.pattern == nil, activity.type.lowercased().contains("walk") {
             return "Not counted as load: its steps are already counted"
