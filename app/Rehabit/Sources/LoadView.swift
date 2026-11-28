@@ -30,7 +30,9 @@ struct LoadView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     BodyHeatmapView(load: load, reading: reading, isThisWeek: weeksAgo == 0) { selected = $0 }
-                    HeatLegend(reading: reading, maxWeek: load.maxWeek, compared: load.compared)
+                    HeatLegend(reading: reading, maxWeek: load.maxWeek, compared: load.compared,
+                               hasNew: load.weeks.contains(where: \.isNew),
+                               hasUnknown: load.weeks.contains { $0.week > 0 && $0.usualWeek == nil })
                     TissueRankSection(load: load) { selected = $0 }
                     RecoveryCard()
                 }

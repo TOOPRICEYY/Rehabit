@@ -9,8 +9,8 @@ struct RatioRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var week: TissueWeek { item.week }
-    /// Loaded, with no ratio: no usual week yet, or four known weeks of nothing.
-    private var building: Bool { week.week > 0 && week.ratio == nil }
+    /// Loaded, with too short a record for a usual week.
+    private var building: Bool { week.week > 0 && week.usualWeek == nil }
 
     var body: some View {
         let layout = typeSize.isAccessibilitySize
@@ -31,7 +31,7 @@ struct RatioRow: View {
             if !typeSize.isAccessibilitySize { Spacer(minLength: 4) }
             HStack(spacing: 10) {
                 if building {
-                    Text("baseline building").font(.footnote).foregroundStyle(.secondary)
+                    Text("Baseline still building").font(.footnote).foregroundStyle(.secondary)
                 } else {
                     if let note = item.note {
                         Image(systemName: note == .above ? "arrow.up" : "arrow.down")
@@ -56,7 +56,7 @@ struct RatioRow: View {
 
     private var value: String {
         if week.week <= 0 { return "none" }
-        return week.ratio.map(Format.ratio) ?? ""
+        return week.ratio.map(Format.ratio) ?? (week.isNew ? "new" : "")
     }
 
     private var spoken: String {
@@ -64,7 +64,7 @@ struct RatioRow: View {
         if week.week <= 0 { return "no load this week" }
         let own = item.note.map { ", \($0 == .above ? "above" : "below") its own usual range" } ?? ""
         if let ratio = week.ratio { return "\(Format.ratio(ratio)) usual\(own), \(reps)" }
-        return "\(reps), baseline building"
+        return week.isNew ? "new this week, \(reps)" : "\(reps), baseline still building"
     }
 }
 

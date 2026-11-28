@@ -137,8 +137,8 @@ struct FigureView: View {
             switch level {
             case .empty:
                 shape.fill(Color(.systemBackground).opacity(0.6))
-            case .new where week?.isNew != true:
-                // Loaded, with no usual week known yet: plain grey, not the "new" hatch.
+            case .unknown:
+                // Loaded, with too short a record for a usual week: plain grey, not the "new" hatch.
                 shape.fill(HeatColor.loadedFill)
             case .new:
                 shape.fill(HeatColor.newFill)
@@ -179,7 +179,7 @@ struct FigureView: View {
     private func value(_ week: TissueWeek?) -> String {
         guard let week, week.week > 0 else { return "no load this week" }
         let reps = "\(Int(week.week.rounded())) effective reps"
-        guard let ratio = week.ratio else { return week.isNew ? "new this week, \(reps)" : "\(reps), no usual week yet" }
+        guard let ratio = week.ratio else { return week.isNew ? "new this week, \(reps)" : "\(reps), baseline still building" }
         return "\(Format.ratio(ratio)) usual, \(reps)"
     }
 }
@@ -252,6 +252,9 @@ struct HeatLegend: View {
     let reading: HeatReading
     let maxWeek: Double
     var compared = true
+    /// Which marks the figures use this week, so the legend lists only those.
+    var hasNew = true
+    var hasUnknown = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -264,10 +267,20 @@ struct HeatLegend: View {
                     VStack(alignment: .leading, spacing: 6) { swatches }
                 }
             } else {
-                HStack(alignment: .center, spacing: 12) {
-                    if hasScale { scale.frame(maxWidth: 170) }
-                    swatches
-                    if !hasScale { Spacer(minLength: 0) }
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .center, spacing: 12) {
+                        if hasScale { scale.frame(width: 150) }
+                        swatches
+                        Spacer(minLength: 0)
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        if hasScale { scale }
+                        HStack(spacing: 12) { swatches }
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        if hasScale { scale }
+                        VStack(alignment: .leading, spacing: 6) { swatches }
+                    }
                 }
             }
         }
@@ -283,15 +296,16 @@ struct HeatLegend: View {
             Capsule().fill(Color(.systemBackground)).overlay(Capsule().stroke(Color.secondary.opacity(0.6), lineWidth: 1))
         }
         if reading == .versusUsual {
-            if compared {
+            if hasNew {
                 swatch("new") {
                     ZStack {
                         Capsule().fill(HeatColor.newFill)
                         Stripes().stroke(HeatColor.newStripe, lineWidth: 1.2).clipShape(Capsule())
                     }
                 }
-            } else {
-                swatch("loaded") { Capsule().fill(HeatColor.loadedFill) }
+            }
+            if hasUnknown || !compared {
+                swatch("No usual week yet") { Capsule().fill(HeatColor.loadedFill) }
             }
         }
         swatch("injured") {
@@ -436,7 +450,7 @@ struct TissueDetailSheet: View {
     private func ratio(_ detail: TissueDetail, alignment: HorizontalAlignment) -> some View {
         VStack(alignment: alignment, spacing: 2) {
             Text(ratioWords(detail)).font(.headline)
-            Text(detail.usualWeek.map { "usual week \(Int($0.rounded()))" } ?? "no usual week yet")
+            Text(detail.usualWeek.map { "usual week \(Int($0.rounded()))" } ?? "Baseline still building")
                 .font(.footnote).foregroundStyle(.secondary)
         }
     }
@@ -461,7 +475,7 @@ struct TissueDetailSheet: View {
 
     private func ratioWords(_ detail: TissueDetail) -> String {
         if detail.week == 0 { return "no load" }
-        guard let ratio = detail.ratio else { return detail.usualWeek == nil ? "no usual week yet" : "new" }
+        guard let ratio = detail.ratio else { return detail.usualWeek == nil ? "Baseline still building" : "new" }
         return "\(Format.ratio(ratio)) usual"
     }
 
