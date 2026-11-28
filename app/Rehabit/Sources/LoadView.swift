@@ -1,82 +1,67 @@
 import RehabitCore
 import SwiftUI
 
-enum LoadLayout: String, CaseIterable { case body, list }
-
-/// The Load tab: the body map by default, or the per-tissue bars.
+/// The Body tab, one scroll: the week, the figures coloured by load, the
+/// legend, the tissues ranked (injured first), then recovery readings.
+/// Descriptions of load, not advice.
 struct LoadView: View {
-    @AppStorage("loadLayout") private var layout = LoadLayout.body
+    @Environment(AppModel.self) private var model
+    @AppStorage("heatReading") private var storedReading = HeatReading.versusUsual
+    @State private var weeksAgo = 0
+    @State private var selected: TissueSide?
+    /// Set once the person picks a reading here, so a short history does not override it.
+    @State private var pickedReading = false
+    @State private var cache = BodyLoadCache()
 
     var body: some View {
+        // Worked out once per change in the records, not per region or per render.
+        let load = cache.load(model, weeksAgo: weeksAgo)
+        // With no usual week yet, "This week" is shown first; the person can still switch.
+        let reading = load.compared || pickedReading ? storedReading : .thisWeek
         NavigationStack {
-            Group {
-                switch layout {
-                case .body: BodyHeatmapView()
-                case .list: LoadListView()
-                }
-            }
-            .navigationTitle("Load")
-            .toolbar {
-                ToolbarItem(placement: .principal) {
-                    Picker("View", selection: $layout) {
-                        Text("Body").tag(LoadLayout.body)
-                        Text("List").tag(LoadLayout.list)
+            ScrollView {
+                VStack(spacing: 16) {
+                    WeekStepper(weeksAgo: $weeksAgo, range: load.range)
+                    if !load.compared {
+                        Text("Not enough history yet to compare with a usual week")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .pickerStyle(.segmented)
-                    .frame(maxWidth: 220)
+                    BodyHeatmapView(load: load, reading: reading, isThisWeek: weeksAgo == 0) { selected = $0 }
+                    HeatLegend(reading: reading, maxWeek: load.maxWeek, compared: load.compared,
+                               hasNew: load.weeks.contains(where: \.isNew),
+                               hasUnknown: load.weeks.contains { $0.week > 0 && $0.usualWeek == nil })
+                    TissueRankSection(load: load) { selected = $0 }
+                    RecoveryCard()
                 }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
             }
-            .navigationBarTitleDisplayMode(.inline)
+            .background(Color(.systemGroupedBackground))
+            .navigationTitle("Body")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { readingMenu(reading) }
+                ToolbarItem(placement: .topBarTrailing) { InfoButton(topic: .effectiveReps) }
+            }
+        }
+        .sheet(item: $selected) { choice in
+            TissueDetailSheet(choice: choice, weeksAgo: weeksAgo, compared: load.compared)
+                .presentationDetents([.medium, .large])
         }
     }
-}
 
-/// Each tissue and side: the last 7 days against its own previous four weeks.
-struct LoadListView: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-            List {
-                let weeks = model.tissueWeeks()
-                if weeks.isEmpty {
-                    Text("Log a workout to see load by tissue.").foregroundStyle(.secondary)
-                }
-                ForEach(weeks) { week in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("\(week.tissue.name) · \(Format.side(week.side))")
-                            Spacer()
-                            Text(ratioText(week)).font(.subheadline).foregroundStyle(.secondary)
-                        }
-                        // The bar is this week; the tick is a usual week.
-                        GeometryReader { geometry in
-                            let scale = max(week.week, week.usualWeek, 1) * 1.1
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(.quaternary)
-                                Capsule().fill(.tint)
-                                    .frame(width: geometry.size.width * week.week / scale)
-                                if week.usualWeek > 0 {
-                                    Rectangle().fill(.primary)
-                                        .frame(width: 2)
-                                        .offset(x: geometry.size.width * week.usualWeek / scale)
-                                }
-                            }
-                        }
-                        .frame(height: 8)
-                        Text("\(Int(week.week.rounded())) effective reps this week, usually \(Int(week.usualWeek.rounded()))")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 2)
-                }
-                Section {
-                } footer: {
-                    Text("An effective rep is one rep at your usual weight for that exercise. Heavier reps count for more, by the square of the load ratio. These are descriptions of load, not advice; progression is your physical therapist's call.")
-                }
+    private func readingMenu(_ reading: HeatReading) -> some View {
+        Menu {
+            Picker("Colour shows", selection: Binding(get: { reading },
+                                                      set: { storedReading = $0; pickedReading = true })) {
+                Label("Versus usual", systemImage: "arrow.left.arrow.right").tag(HeatReading.versusUsual)
+                Label("This week", systemImage: "calendar").tag(HeatReading.thisWeek)
             }
-    }
-
-    private func ratioText(_ week: TissueWeek) -> String {
-        guard let ratio = week.ratio else { return "new" }
-        return String(format: "%.1f× usual", ratio)
+        } label: {
+            Label("Colour shows \(reading == .versusUsual ? "Versus usual" : "This week")", systemImage: "paintpalette")
+        }
+        .accessibilityIdentifier("reading-menu")
     }
 }

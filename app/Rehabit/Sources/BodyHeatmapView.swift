@@ -1,3 +1,4 @@
+import Charts
 import RehabitCore
 import SwiftUI
 
@@ -9,121 +10,74 @@ struct TissueSide: Identifiable, Hashable {
 }
 
 /// Front and back figures, each muscle and tendon coloured by its load.
-/// Descriptions of load, not advice.
+/// Side by side, or one above the other at accessibility text sizes.
 struct BodyHeatmapView: View {
-    @Environment(AppModel.self) private var model
+    let load: BodyLoad
+    let reading: HeatReading
+    /// True for the week ending today, for the empty-state wording.
+    let isThisWeek: Bool
+    let onSelect: (TissueSide) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
-    @AppStorage("heatReading") private var reading = HeatReading.versusUsual
-    @State private var weeksAgo = 0
-    @State private var selected: TissueSide?
-    /// Set once the person picks a reading here, so a short history does not override it.
-    @State private var pickedReading = false
 
     var body: some View {
-        let weeks = model.tissueWeeks(weeksAgo: weeksAgo)
-        let maxWeek = weeks.map(\.week).max() ?? 0
-        let injured = model.injuredTissueSides
-        let compared = model.hasUsualWeek
-        // With no usual week yet, "This week" is shown first; the person can still switch.
-        let reading = compared || pickedReading ? self.reading : .thisWeek
-        ScrollView {
-            VStack(spacing: 14) {
-                Picker("Colour shows", selection: Binding(get: { reading },
-                                                          set: { self.reading = $0; pickedReading = true })) {
-                    Text("Versus usual").tag(HeatReading.versusUsual)
-                    Text("This week").tag(HeatReading.thisWeek)
-                }
-                .pickerStyle(.segmented)
-
-                if !compared {
-                    Text("Not enough history yet to compare with a usual week")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                weekStepper
-
-                let figures = ForEach(BodyView.allCases, id: \.self) { view in
-                    FigureView(view: view, weeks: weeks, reading: reading, maxWeek: maxWeek, injured: injured,
-                               compared: compared) {
-                        selected = $0
-                    }
-                }
-                Group {
-                    if typeSize.isAccessibilitySize {
-                        VStack(spacing: 20) { figures }
-                    } else {
-                        HStack(alignment: .top, spacing: 12) { figures }
-                    }
-                }
-                .overlay {
-                    if weeks.allSatisfy({ $0.week == 0 }) {
-                        Text(weeksAgo == 0 && weeks.isEmpty ? "Log a workout to see load on the body."
-                                                            : "No load logged this week.")
-                            .font(.subheadline.weight(.medium))
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 14).padding(.vertical, 10)
-                            .background(.regularMaterial, in: Capsule())
-                    }
-                }
-
-                HeatLegend(reading: reading, maxWeek: maxWeek, compared: compared)
-
-                Text(reading == .versusUsual && !compared
-                     ? "Each side is this week's load in effective reps. Versus usual needs a usual week, the average of the four weeks before. Tap a muscle for its numbers. A description of load, not advice."
-                     : reading == .versusUsual
-                     ? "Each side is this week's load against its own usual week, the average of the four weeks before. Tap a muscle for its numbers. A description of load, not advice."
-                     : "Each side is this week's load in effective reps, against the most-loaded tissue. Tap a muscle for its numbers. A description of load, not advice.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
+        let figures = ForEach(BodyView.allCases, id: \.self) { view in
+            FigureView(view: view, load: load, reading: reading, onSelect: onSelect)
         }
-        .background(Color(.systemGroupedBackground))
-        .sheet(item: $selected) { choice in
-            TissueDetailSheet(choice: choice, weeksAgo: weeksAgo, compared: compared)
-                .presentationDetents([.medium, .large])
+        Group {
+            if typeSize.isAccessibilitySize {
+                VStack(spacing: 20) { figures }
+            } else {
+                HStack(alignment: .top, spacing: 12) { figures }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .overlay {
+            if load.weeks.allSatisfy({ $0.week == 0 }) {
+                Text(isThisWeek && load.weeks.isEmpty ? "Log a workout to see load on the body."
+                                                      : "No load logged this week.")
+                    .font(.subheadline.weight(.medium))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .background(.regularMaterial, in: Capsule())
+            }
         }
     }
+}
 
-    private var weekStepper: some View {
-        HStack {
+/// Earlier and later week, with the week shown between them.
+struct WeekStepper: View {
+    @Binding var weeksAgo: Int
+    let range: String
+    static let furthest = 4
+
+    var body: some View {
+        HStack(spacing: 8) {
             Button {
-                weeksAgo = min(4, weeksAgo + 1)
+                weeksAgo = min(Self.furthest, weeksAgo + 1)
             } label: {
-                Image(systemName: "chevron.left").frame(width: 36, height: 30)
+                Image(systemName: "chevron.left").frame(minWidth: 44, minHeight: 44)
             }
-            .disabled(weeksAgo >= 4)
+            .disabled(weeksAgo >= Self.furthest)
             .accessibilityLabel("Earlier week")
-            Spacer()
             VStack(spacing: 0) {
                 Text(weeksAgo == 0 ? "Last 7 days" : weeksAgo == 1 ? "The week before" : "\(weeksAgo) weeks back")
                     .font(.subheadline.weight(.semibold))
-                Text(weekRange).font(.caption).foregroundStyle(.secondary)
+                Text(range).font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
             }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
             .accessibilityElement(children: .combine)
-            Spacer()
             Button {
                 weeksAgo = max(0, weeksAgo - 1)
             } label: {
-                Image(systemName: "chevron.right").frame(width: 36, height: 30)
+                Image(systemName: "chevron.right").frame(minWidth: 44, minHeight: 44)
             }
             .disabled(weeksAgo == 0)
             .accessibilityLabel("Later week")
         }
-        .buttonStyle(.bordered)
-        .buttonBorderShape(.capsule)
-        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-    }
-
-    private var weekRange: String {
-        let end = Calendar.current.date(byAdding: .day, value: -7 * weeksAgo, to: Date()) ?? Date()
-        let start = Calendar.current.date(byAdding: .day, value: -6, to: end) ?? end
-        return "\(start.formatted(.dateTime.month(.abbreviated).day())) – \(end.formatted(.dateTime.month(.abbreviated).day()))"
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 4)
+        .background(Color(.secondarySystemGroupedBackground), in: Capsule())
     }
 }
 
@@ -132,12 +86,8 @@ struct BodyHeatmapView: View {
 struct FigureView: View {
     @Environment(AppModel.self) private var model
     let view: BodyView
-    let weeks: [TissueWeek]
+    let load: BodyLoad
     let reading: HeatReading
-    let maxWeek: Double
-    let injured: [String: Set<Side>]
-    /// False with no usual week yet: loaded regions are not marked "new".
-    var compared = true
     let onSelect: (TissueSide) -> Void
 
     var body: some View {
@@ -180,14 +130,15 @@ struct FigureView: View {
     private func regionView(_ region: BodyRegion, viewerLeft: Bool, scale: CGFloat, origin: CGPoint) -> some View {
         let side = view.side(onViewerLeft: viewerLeft)
         let shape = EllipsePath(shape: viewerLeft ? region.shape : region.shape.mirrored, scale: scale, origin: origin)
-        let week = model.tissueWeek(region.tissue, side: side, in: weeks)
-        let level = HeatLevel(week, reading: reading, maxWeek: maxWeek)
-        let hurt = injured[region.tissue]?.contains(side) == true
+        let week = load.week(region.tissue, side: side)
+        let level = HeatLevel(week, reading: reading, maxWeek: load.maxWeek)
+        let hurt = load.isInjured(region.tissue, side: side)
         ZStack {
             switch level {
             case .empty:
                 shape.fill(Color(.systemBackground).opacity(0.6))
-            case .new where !compared:
+            case .unknown:
+                // Loaded, with too short a record for a usual week: plain grey, not the "new" hatch.
                 shape.fill(HeatColor.loadedFill)
             case .new:
                 shape.fill(HeatColor.newFill)
@@ -195,7 +146,7 @@ struct FigureView: View {
             case .value(let v):
                 shape.fill(HeatColor.color(v, reading: reading))
             }
-            shape.stroke(hurt ? Color.orange : Color.secondary.opacity(region.isTendon ? 0.9 : 0.45),
+            shape.stroke(hurt ? Palette.injury : Color.secondary.opacity(region.isTendon ? 0.9 : 0.45),
                          style: StrokeStyle(lineWidth: hurt ? 2.2 : (region.isTendon ? 1.2 : 0.8),
                                             dash: hurt ? [3, 2] : []))
         }
@@ -228,7 +179,7 @@ struct FigureView: View {
     private func value(_ week: TissueWeek?) -> String {
         guard let week, week.week > 0 else { return "no load this week" }
         let reps = "\(Int(week.week.rounded())) effective reps"
-        guard let ratio = week.ratio else { return compared ? "new this week, \(reps)" : reps }
+        guard let ratio = week.ratio else { return week.isNew ? "new this week, \(reps)" : "\(reps), baseline still building" }
         return "\(Format.ratio(ratio)) usual, \(reps)"
     }
 }
@@ -269,8 +220,9 @@ enum HeatColor {
     static let low = (r: 0.16, g: 0.45, b: 0.86)       // blue: under usual
     static let mid = (r: 0.80, g: 0.80, b: 0.82)       // neutral grey: usual
     static let high = (r: 0.96, g: 0.52, b: 0.10)      // orange: over usual
-    static let newFill = Color.purple.opacity(0.18)
-    static let newStripe = Color.purple.opacity(0.7)
+    /// Loaded with nothing to compare with: a neutral grey hatch (purple means injury).
+    static let newFill = Color.gray.opacity(0.15)
+    static let newStripe = Color.gray.opacity(0.85)
     /// Loaded, with no usual week to compare with yet.
     static let loadedFill = Color.secondary.opacity(0.45)
 
@@ -294,87 +246,118 @@ extension Format {
     }
 }
 
-/// The scale with numbers on it, and the marks for no load, new and injured.
+/// The scale with numbers on it, and the marks for no load, new and injured,
+/// in one row (two at accessibility sizes).
 struct HeatLegend: View {
     let reading: HeatReading
     let maxWeek: Double
     var compared = true
+    /// Which marks the figures use this week, so the legend lists only those.
+    var hasNew = true
+    var hasUnknown = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            // A scale up to 0 reps says nothing; with no load, only the marks below are shown.
-            if (reading == .thisWeek && maxWeek > 0) || (reading == .versusUsual && compared) { scale }
-            HStack(spacing: 14) {
-                swatch("no load") {
-                    Capsule().fill(Color(.systemBackground)).overlay(Capsule().stroke(Color.secondary.opacity(0.6), lineWidth: 1))
+        // A scale up to 0 reps says nothing; with no load, only the marks are shown.
+        let hasScale = (reading == .thisWeek && maxWeek > 0) || (reading == .versusUsual && compared)
+        Group {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 10) {
+                    if hasScale { scale }
+                    VStack(alignment: .leading, spacing: 6) { swatches }
                 }
-                if reading == .versusUsual {
-                    if compared {
-                        swatch("new") {
-                            ZStack {
-                                Capsule().fill(HeatColor.newFill)
-                                Stripes().stroke(HeatColor.newStripe, lineWidth: 1.2).clipShape(Capsule())
-                            }
-                        }
-                    } else {
-                        swatch("loaded") { Capsule().fill(HeatColor.loadedFill) }
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .center, spacing: 12) {
+                        if hasScale { scale.frame(width: 150) }
+                        swatches
+                        Spacer(minLength: 0)
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        if hasScale { scale }
+                        HStack(spacing: 12) { swatches }
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        if hasScale { scale }
+                        VStack(alignment: .leading, spacing: 6) { swatches }
                     }
                 }
-                swatch("injured") {
-                    Capsule().stroke(Color.orange, style: StrokeStyle(lineWidth: 2, dash: [3, 2]))
+            }
+        }
+        .font(.caption2)
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("heat-legend")
+    }
+
+    @ViewBuilder private var swatches: some View {
+        swatch("none") {
+            Capsule().fill(Color(.systemBackground)).overlay(Capsule().stroke(Color.secondary.opacity(0.6), lineWidth: 1))
+        }
+        if reading == .versusUsual {
+            if hasNew {
+                swatch("new") {
+                    ZStack {
+                        Capsule().fill(HeatColor.newFill)
+                        Stripes().stroke(HeatColor.newStripe, lineWidth: 1.2).clipShape(Capsule())
+                    }
                 }
             }
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            if hasUnknown || !compared {
+                swatch("No usual week yet") { Capsule().fill(HeatColor.loadedFill) }
+            }
         }
-        .padding(12)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+        swatch("injured") {
+            Capsule().stroke(Palette.injury, style: StrokeStyle(lineWidth: 2, dash: [3, 2]))
+        }
     }
 
     private var scale: some View {
-            GeometryReader { geometry in
-                let stops = (0...20).map { i -> Gradient.Stop in
-                    let t = Double(i) / 20
-                    let v = reading == .versusUsual ? t * 2 - 1 : t
-                    return Gradient.Stop(color: HeatColor.color(v, reading: reading), location: t)
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    RoundedRectangle(cornerRadius: 4)
-                        .fill(LinearGradient(stops: stops, startPoint: .leading, endPoint: .trailing))
-                        .frame(height: 12)
-                    ZStack(alignment: .topLeading) {
-                        ForEach(ticks, id: \.label) { tick in
-                            Text(tick.label)
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                                .fixedSize()
-                                .position(x: max(14, min(geometry.size.width - 18, geometry.size.width * tick.at)), y: 7)
-                        }
-                    }
-                    .frame(height: 14)
-                }
+        GeometryReader { geometry in
+            let stops = (0...20).map { i -> Gradient.Stop in
+                let t = Double(i) / 20
+                let v = reading == .versusUsual ? t * 2 - 1 : t
+                return Gradient.Stop(color: HeatColor.color(v, reading: reading), location: t)
             }
-            .frame(height: 30)
-            .accessibilityElement()
-            .accessibilityLabel(reading == .versusUsual
-                                ? "Scale from half a usual week, blue, through usual, grey, to double or more, orange"
-                                : "Scale from light to strong, up to \(Int(maxWeek.rounded())) effective reps")
+            VStack(alignment: .leading, spacing: 2) {
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(LinearGradient(stops: stops, startPoint: .leading, endPoint: .trailing))
+                    .frame(height: 10)
+                ZStack(alignment: .topLeading) {
+                    ForEach(ticks, id: \.label) { tick in
+                        Text(tick.label)
+                            .monospacedDigit()
+                            .fixedSize()
+                            .position(x: max(12, min(geometry.size.width - 14, geometry.size.width * tick.at)), y: 0)
+                    }
+                }
+                .padding(.top, 8)
+            }
+        }
+        .frame(height: typeSize.isAccessibilitySize ? 56 : 30)
+        .accessibilityElement()
+        .accessibilityLabel(reading == .versusUsual
+                            ? "Scale from half a usual week, blue, through usual, grey, to double or more, orange"
+                            : "Scale from light to strong, up to \(Int(maxWeek.rounded())) effective reps")
     }
 
     private var ticks: [(label: String, at: Double)] {
         switch reading {
         case .versusUsual:
-            return [("0.5×", 0), ("1×", 0.5), ("1.5×", 0.5 + log2(1.5) / 2), ("2×+", 1)]
+            // The ends and 1× only: a 1.5× tick collides with 2×+ in one row.
+            return [("0.5×", 0), ("1×", 0.5), ("2×+", 1)]
         case .thisWeek:
-            return [("light", 0.06), ("\(Int(maxWeek.rounded())) reps", 1)]
+            return [("light", 0.06), ("\(Int(maxWeek.rounded()))", 1)]
         }
     }
 
     private func swatch<S: View>(_ label: String, @ViewBuilder _ shape: () -> S) -> some View {
-        HStack(spacing: 5) {
-            shape().frame(width: 22, height: 12)
-            Text(label)
+        HStack(spacing: 4) {
+            shape().frame(width: 18, height: 10)
+            Text(label).lineLimit(1)
         }
+        .fixedSize()
     }
 }
 
@@ -394,36 +377,43 @@ struct TissueDetailSheet: View {
         NavigationStack {
             List {
                 Section {
-                    HStack(alignment: .firstTextBaseline) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("\(Int(detail.week.rounded()))").font(.largeTitle.weight(.bold).monospacedDigit())
-                            Text(weeksAgo == 0 ? "effective reps, last 7 days" : "effective reps that week")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        VStack(alignment: .trailing, spacing: 2) {
-                            Text(ratioWords(detail)).font(.headline)
-                            if compared {
-                                Text("usual week \(Int(detail.usualWeek.rounded()))").font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .firstTextBaseline) { hero(detail); Spacer(); ratio(detail, alignment: .trailing) }
+                        VStack(alignment: .leading, spacing: 8) { hero(detail); ratio(detail, alignment: .leading) }
                     }
                     .accessibilityElement(children: .combine)
-                    WeekBars(weekly: detail.weekly)
+                    WeekChart(weekly: detail.weekly, usual: detail.usualWeek.flatMap { $0 > 0 ? $0 : nil },
+                              ratio: detail.ratio)
                     ForEach(hurt) { injury in
-                        Label(injury.label, systemImage: "bandage.fill").foregroundStyle(.orange)
+                        Label(injury.label, systemImage: "bandage.fill")
+                            .foregroundStyle(Palette.injury)
+                            .symbolRenderingMode(.hierarchical)
                     }
                 }
                 ForEach(hurt) { injury in
                     WeightMovedSection(injury: injury, weeksAgo: weeksAgo)
                 }
-                Section(weeksAgo == 0 ? "This week, by activity" : "That week, by activity") {
+                let sessions = sessions(for: detail)
+                if !sessions.isEmpty {
+                    Section(weeksAgo == 0 ? "Sessions this week" : "Sessions that week") {
+                        ForEach(sessions) { workout in
+                            LabeledContent {
+                                Text(workout.startDay.start().formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))
+                                    .monospacedDigit()
+                            } label: {
+                                Label(workout.title, systemImage: workout.activity.map { Format.activityIcon($0.type) } ?? "dumbbell")
+                            }
+                        }
+                    }
+                }
+                Section {
                     if detail.contributions.isEmpty {
                         Text("Nothing loaded this tissue.").foregroundStyle(.secondary)
                     }
                     ForEach(detail.contributions, id: \.exercise) { item in
                         HStack {
                             Text(item.exercise)
+                            if item.exercise == Ledger.walkingName { InfoButton(topic: .stepWeighting) }
                             Spacer()
                             Text("\(Int(item.dose.rounded())) · \(share(item.dose, of: detail.week))")
                                 .font(.subheadline.monospacedDigit())
@@ -431,21 +421,61 @@ struct TissueDetailSheet: View {
                         }
                         .accessibilityElement(children: .combine)
                     }
-                }
-                Section {
-                } footer: {
-                    Text("A set done with both sides counts in full toward each side. Daily steps count as walking load on the legs. This describes load; it is not advice.")
+                } header: {
+                    HStack(spacing: 6) {
+                        Text(weeksAgo == 0 ? "This week, by activity" : "That week, by activity")
+                        InfoButton(topic: .activityLoad).textCase(nil)
+                    }
                 }
             }
             .navigationTitle("\(Format.side(choice.side)) \(name.lowercased())")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("Done") { dismiss() } }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { InfoButton(topic: .effectiveReps) }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
         }
+    }
+
+    private func hero(_ detail: TissueDetail) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("\(Int(detail.week.rounded()))")
+                .font(.title.bold().monospacedDigit())
+                .fontDesign(.rounded)
+            Text(weeksAgo == 0 ? "effective reps, last 7 days" : "effective reps that week")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    private func ratio(_ detail: TissueDetail, alignment: HorizontalAlignment) -> some View {
+        VStack(alignment: alignment, spacing: 2) {
+            Text(ratioWords(detail)).font(.headline)
+            Text(detail.usualWeek.map { "usual week \(Int($0.rounded()))" } ?? "Baseline still building")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    /// The sessions of the week whose exercises or activity loaded this tissue,
+    /// newest first, so a number can be traced to the game or the workout.
+    private func sessions(for detail: TissueDetail) -> [Workout] {
+        let names = Set(detail.contributions.map { $0.exercise.lowercased() })
+        guard !names.isEmpty else { return [] }
+        let from = detail.weekEnding.adding(-6)
+        let candidates = (model.workouts + [model.active].compactMap { $0 })
+            .filter { $0.startDay >= from && $0.startDay <= detail.weekEnding }
+        return candidates.filter { workout in
+            if let load = model.activityLoad(for: workout) {
+                let name = load.pattern.flatMap { model.library.pattern($0)?.name ?? $0 } ?? ""
+                return names.contains(name.lowercased())
+            }
+            return model.sets(of: workout).contains { names.contains($0.exercise.lowercased()) }
+        }
+        .sorted { $0.start > $1.start }
     }
 
     private func ratioWords(_ detail: TissueDetail) -> String {
         if detail.week == 0 { return "no load" }
-        guard let ratio = detail.ratio else { return compared ? "new" : "no usual week yet" }
+        guard let ratio = detail.ratio else { return detail.usualWeek == nil ? "Baseline still building" : "new" }
         return "\(Format.ratio(ratio)) usual"
     }
 
@@ -454,29 +484,48 @@ struct TissueDetailSheet: View {
     }
 }
 
-/// Five weeks of dose, oldest on the left; the last is the week shown.
-struct WeekBars: View {
+/// Five weeks of dose, oldest on the left; the last is the week shown, in its
+/// load colour. A dashed rule marks the usual week.
+struct WeekChart: View {
     let weekly: [Double]
+    let usual: Double?
+    let ratio: Double?
+    @ScaledMetric(relativeTo: .caption2) private var height: CGFloat = 120
+
+    private func label(_ i: Int) -> String { i == weekly.count - 1 ? "This" : "−\(weekly.count - 1 - i)w" }
 
     var body: some View {
-        let top = max(weekly.max() ?? 0, 1)
-        HStack(alignment: .bottom, spacing: 10) {
+        Chart {
             ForEach(Array(weekly.enumerated()), id: \.offset) { i, value in
-                VStack(spacing: 3) {
-                    Text("\(Int(value.rounded()))").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
-                    RoundedRectangle(cornerRadius: 3)
-                        .fill(i == weekly.count - 1 ? Color.accentColor : Color.secondary.opacity(0.35))
-                        .frame(height: max(2, 60 * value / top))
-                    Text(i == weekly.count - 1 ? "this" : "−\(weekly.count - 1 - i)w")
-                        .font(.caption2).foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity)
+                let isShown = i == weekly.count - 1
+                BarMark(x: .value("Week", label(i)), y: .value("Effective reps", value), width: .ratio(0.6))
+                    .foregroundStyle(isShown ? (ratio.map { Palette.load($0) } ?? Color.accentColor) : Color.secondary.opacity(0.35))
+                    .cornerRadius(3)
+                    .annotation(position: .top, spacing: 2) {
+                        Text("\(Int(value.rounded()))").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                    .accessibilityLabel(isShown ? "Week shown" : "\(weekly.count - 1 - i) weeks before")
+                    .accessibilityValue("\(Int(value.rounded())) effective reps")
+            }
+            if let usual {
+                RuleMark(y: .value("Usual week", usual))
+                    .foregroundStyle(Color.primary.opacity(0.6))
+                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                    .annotation(position: .top, alignment: .leading, spacing: 2) {
+                        Text("usual").font(.caption2).foregroundStyle(.secondary)
+                    }
+                    .accessibilityLabel("Usual week")
+                    .accessibilityValue("\(Int(usual.rounded())) effective reps")
             }
         }
-        .frame(height: 100)
-        .accessibilityElement()
-        .accessibilityLabel("Last five weeks, oldest first")
-        .accessibilityValue(weekly.map { "\(Int($0.rounded()))" }.joined(separator: ", "))
+        .chartYAxis(.hidden)
+        .chartXAxis {
+            AxisMarks { _ in AxisValueLabel().font(.caption2) }
+        }
+        .chartYScale(domain: 0...max(weekly.max() ?? 0, usual ?? 0, 1) * 1.25)
+        .frame(height: height)
+        .padding(.vertical, 4)
+        .accessibilityIdentifier("week-chart")
     }
 }
 
@@ -504,10 +553,14 @@ struct WeightMovedSection: View {
                 LabeledContent(Format.side(otherSide), value: Format.weight(other ?? 0, unit, decimals: false))
             }
         } header: {
-            Text(weeksAgo == 0 ? "Weight moved, last 7 days" : "Weight moved that week")
+            HStack(spacing: 6) {
+                Text(weeksAgo == 0 ? "Weight moved, last 7 days" : "Weight moved that week")
+                InfoButton(topic: .weightMoved).textCase(nil)
+            }
         } footer: {
-            Text("Load × reps of the sets that load \(injury.label.lowercased()), a hold counting 5 seconds as a rep. A load shared by both sides counts half for each."
-                 + (unweighed > 0 ? " \(Format.count(unweighed, "set")) with no known weight \(unweighed == 1 ? "is" : "are") left out." : ""))
+            if unweighed > 0 {
+                Text("\(Format.count(unweighed, "set")) with no known weight left out.")
+            }
         }
     }
 }
