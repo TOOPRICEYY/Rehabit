@@ -385,12 +385,16 @@ public final class Store {
     /// Stores a fresh reading from a watch or phone. A value that is not a
     /// number is skipped: that day stays missing, and the rest of the batch is kept.
     /// The time is kept only when the value changed, so reading the same
-    /// number again does not make it look newer than it is.
+    /// number again does not make it look newer than it is. A value changed
+    /// here is always later than the copy it replaces, even if that copy came
+    /// from a device whose clock runs ahead; otherwise the next sync with that
+    /// device would put the old value back.
     public func save(_ metrics: [DailyMetric], at time: Date = Date()) throws {
         try write(metrics.map { var m = $0; m.updatedAt = time; return m }, sql: """
             INSERT INTO daily_metric(day, metric, value, source, updated) VALUES (?,?,?,?,?)
             ON CONFLICT(day, metric, source) DO UPDATE SET
-              updated = CASE WHEN value = excluded.value THEN updated ELSE excluded.updated END, value = excluded.value
+              updated = CASE WHEN value = excluded.value THEN updated
+                             ELSE MAX(excluded.updated, COALESCE(updated, 0) + 1) END, value = excluded.value
             """)
     }
 

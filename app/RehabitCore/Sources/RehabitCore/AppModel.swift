@@ -235,7 +235,7 @@ public final class AppModel {
         set.updatedAt = now()
         attempt { try store.save(set) }
         allSets.append(set)
-        if isActive { activeSets.append(set) }
+        if isActive { activeSets.append(set) } else { loadCache.pastEdits += 1 }
         history = nil; nameIndex = nil
         return set
     }
@@ -265,11 +265,13 @@ public final class AppModel {
         allSets[index] = set
         if let i = activeSets.firstIndex(where: { $0.id == set.id }) { activeSets[i] = set }
         if moved { activeSets.sort { $0.position < $1.position } }      // kept in the order shown
+        if set.workoutID != active?.id { loadCache.pastEdits += 1 }
         history = nil; nameIndex = nil
     }
 
     public func removeSet(id: String) {
         attempt { try store.delete(WorkoutSet.self, id: id, at: now()) }
+        if allSets.contains(where: { $0.id == id && $0.workoutID != active?.id }) { loadCache.pastEdits += 1 }
         allSets.removeAll { $0.id == id }
         activeSets.removeAll { $0.id == id }
         history = nil; nameIndex = nil
@@ -353,6 +355,12 @@ public final class AppModel {
         attempt {
             try store.save(workout)
             try store.saveAll(created)
+            // A routine was done when a session of it is kept, not when it was
+            // laid out: one started and left with nothing ticked was not done.
+            if var used = routines.first(where: { $0.id == workout.routineID }) {
+                used.lastUsed = end
+                try store.save(used)
+            }
         }
         reload()
         return created.filter { $0.moment == .afterSession }
@@ -369,8 +377,10 @@ public final class AppModel {
         if let end = workout.end, end < workout.start { workout.end = workout.start }
         if workout.end == nil { workout.end = old.end ?? workout.start }   // a finished workout stays finished
         // The day is the date it was logged on where it was logged. It moves only
-        // with the start: notes edited after a flight must not move the session.
-        workout.startDay = workout.start == old.start ? old.startDay : Day(workout.start, in: zone)
+        // with the start, and by as many days as the start moved: notes edited
+        // after a flight, or a start put right by five minutes, must not move
+        // the session to the date it was here.
+        workout.startDay = old.startDay.adding(Day(workout.start, in: zone).days(since: Day(old.start, in: zone)))
         guard workout != old else { return }
         workout.updatedAt = now()
         attempt {

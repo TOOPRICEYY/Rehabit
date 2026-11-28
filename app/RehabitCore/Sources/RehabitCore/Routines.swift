@@ -60,10 +60,6 @@ extension AppModel {
     public func startWorkout(from routine: Routine) -> Bool {
         guard layOut(routine) else { return false }
         changeActive { $0.routineID = routine.id }
-        var used = routine
-        used.lastUsed = now()
-        attempt { try store.save(used) }
-        reload()
         return true
     }
 

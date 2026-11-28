@@ -43,8 +43,11 @@ final class LoadCache {
     var windows: [Int: LoadWindow] = [:]
     var usual: [Int: (week: [String: Double], usual: [String: Double?])] = [:]
     /// Each tissue's own weekly limits (Today.swift). They rest on weeks at
-    /// least a fortnight old, so a set typed now does not change them.
-    var weekLimits: (revision: Int, day: Day, limits: [String: (low: Double, high: Double)])?
+    /// least a fortnight old, so a set typed in the workout in progress does
+    /// not change them. A set of a finished session added, changed or removed
+    /// can: `pastEdits` counts those.
+    var weekLimits: (revision: Int, pastEdits: Int, day: Day, limits: [String: (low: Double, high: Double)])?
+    var pastEdits = 0
 }
 
 /// Sets, steps and recorded activities as tissue load.
@@ -166,9 +169,11 @@ extension AppModel {
     /// The day load weeks end on: today, or a later day a session was already logged on.
     var loadToday: Day {
         // After a flight west the clock can read a day earlier than a session
-        // already logged; that session still counts as this week.
+        // already logged (a set, or a game the watch recorded); that session
+        // still counts as this week.
         var today = Day(now(), in: zone)
-        if let latest = allSets.map(\.workoutDay).max(), latest > today { today = latest }
+        let logged = [allSets.map(\.workoutDay).max(), workouts.filter { $0.activity != nil }.map(\.startDay).max()].compactMap { $0 }.max()
+        if let logged, logged > today { today = logged }
         return today
     }
 
@@ -221,9 +226,11 @@ extension AppModel {
 
     func cachedWeekLimits() -> [String: (low: Double, high: Double)] {
         let day = Day(now(), in: zone)
-        if let held = loadCache.weekLimits, held.revision == revision, held.day == day { return held.limits }
+        if let held = loadCache.weekLimits, held.revision == revision, held.pastEdits == loadCache.pastEdits, held.day == day {
+            return held.limits
+        }
         let limits = ownWeekLimits()
-        loadCache.weekLimits = (revision, day, limits)
+        loadCache.weekLimits = (revision, loadCache.pastEdits, day, limits)
         return limits
     }
 
