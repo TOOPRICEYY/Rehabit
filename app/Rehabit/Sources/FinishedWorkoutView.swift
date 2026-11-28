@@ -230,7 +230,7 @@ struct ActivitySection: View {
             }
             Menu {
                 Picker("Counts as", selection: Binding(get: { activity.countsAs ?? "" }, set: { choose($0.isEmpty ? nil : $0) })) {
-                    Text("What Garmin recorded (\(activity.name))").tag("")
+                    Text("As recorded (\(activity.name))").tag("")
                     ForEach(model.activityKinds, id: \.id) { kind in Text(kind.name).tag(kind.id) }
                     Text("Doesn't count").tag(AppModel.notCounted)
                 }
@@ -280,7 +280,12 @@ struct ActivitySection: View {
         if load.pattern == nil, activity.type.lowercased().contains("walk") {
             return "Not counted as load: its steps are already counted"
         }
-        return "Not counted as load: the type is not known"
+        if let pattern = load.pattern {
+            // Known kind, but nothing beyond its steps or no length to count.
+            let name = model.activityKinds.first { $0.id == pattern }?.name ?? pattern
+            return "Not counted as load beyond its steps (\(name.lowercased()))"
+        }
+        return "Not counted as load: \(activity.name.lowercased()) has no load rule; choose what it was below"
     }
 }
 

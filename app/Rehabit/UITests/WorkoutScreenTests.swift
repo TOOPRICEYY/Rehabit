@@ -86,14 +86,18 @@ final class WorkoutScreenTests: XCTestCase {
     /// Switching an exercise between together and each side, and the merge question.
     func testSideSwitch() {
         let app = launch()
-        app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Sides: Together'")).firstMatch.tap()
-        sleep(1)
+        func choose(_ from: String, _ to: String) {
+            app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Sides: " + from)).firstMatch.tap()
+            let option = app.buttons[to].firstMatch
+            XCTAssertTrue(option.waitForExistence(timeout: 3), to)
+            option.tap()
+            sleep(1)
+        }
+        choose("Together", "Each side separately")
         shot("switch-01-squat-each-side")
-        app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Sides: Each side'")).firstMatch.tap()
-        sleep(1)
+        choose("Each side", "Both together")
         shot("switch-02-back-together")
-        app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Sides: Each side'")).firstMatch.tap()
-        sleep(1)
+        choose("Each side", "Both together")
         shot("switch-03-merge-question")
     }
 }

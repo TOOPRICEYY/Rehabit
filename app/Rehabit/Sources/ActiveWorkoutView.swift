@@ -220,6 +220,10 @@ struct ExerciseCard: View {
     let onReplace: () -> Void
     @State private var confirmingRemove = false
     @State private var askingWhichSide = false
+    /// A set with something logged in it, waiting for the person to confirm its deletion.
+    @State private var deletingRound: SetRound?
+    /// One side only was chosen while the other side has sets logged.
+    @State private var droppingSide: SideMode?
     @State private var showingHistory = false
     @State private var confirmingLink = false
     @State private var pickingSuperset = false
@@ -238,8 +242,12 @@ struct ExerciseCard: View {
             let rounds = block.rounds
             ForEach(rounds) { round in
                 RoundRow(round: round, number: number(of: round, in: rounds), mode: mode, injured: injured)
-                    .swipeActions(edge: .trailing) {
-                        Button("Delete", systemImage: "trash", role: .destructive) { model.remove(round) }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        // Not the destructive role: that removes the row before the person confirms.
+                        Button("Delete", systemImage: "trash") {
+                            if round.members.allSatisfy(\.isBlank) { model.remove(round) } else { deletingRound = round }
+                        }
+                        .tint(.red)
                     }
                     .swipeActions(edge: .leading) {
                         Button("Duplicate", systemImage: "plus.square.on.square") { model.duplicate(round) }
@@ -271,6 +279,21 @@ struct ExerciseCard: View {
         .confirmationDialog("Remove \(block.exercise) and its \(block.sets.count) sets?",
                             isPresented: $confirmingRemove, titleVisibility: .visible) {
             Button("Remove exercise", role: .destructive) { model.removeExercise(block.exercise) }
+        }
+        .confirmationDialog("Delete this set?", isPresented: Binding(get: { deletingRound != nil }, set: { if !$0 { deletingRound = nil } }),
+                            titleVisibility: .visible, presenting: deletingRound) { round in
+            Button("Delete set", role: .destructive) { model.remove(round); deletingRound = nil }
+        } message: { _ in
+            Text("Its numbers, pain and notes go too.")
+        }
+        .confirmationDialog(droppingSide == .leftOnly ? "Keep the left side only?" : "Keep the right side only?",
+                            isPresented: Binding(get: { droppingSide != nil }, set: { if !$0 { droppingSide = nil } }),
+                            titleVisibility: .visible, presenting: droppingSide) { side in
+            Button(side == .leftOnly ? "Remove the right side's sets" : "Remove the left side's sets", role: .destructive) {
+                model.setSideMode(side, for: block.exercise); droppingSide = nil
+            }
+        } message: { _ in
+            Text("The other side's numbers, pain and notes are removed.")
         }
         .confirmationDialog("Left and right differ", isPresented: $askingWhichSide, titleVisibility: .visible) {
             Button("Keep the left side's sets") { model.setSideMode(.together, for: block.exercise, keep: .left) }
@@ -352,10 +375,15 @@ struct ExerciseCard: View {
         return colors[index % colors.count]
     }
 
-    /// A small switch between logging the sides together and each side by itself.
+    /// How the sides are logged: together, each side, or one side only.
     private var sideSwitch: some View {
-        Button {
-            change(to: mode == .together ? .perSide : .together)
+        Menu {
+            Picker("Sides", selection: Binding(get: { mode }, set: change(to:))) {
+                Label("Both together", systemImage: "arrow.left.and.right").tag(SideMode.together)
+                Label("Each side separately", systemImage: "rectangle.split.2x1").tag(SideMode.perSide)
+                Label("Left side only", systemImage: "l.square").tag(SideMode.leftOnly)
+                Label("Right side only", systemImage: "r.square").tag(SideMode.rightOnly)
+            }
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: mode == .together ? "arrow.left.and.right" : "rectangle.split.2x1")
@@ -369,7 +397,7 @@ struct ExerciseCard: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Sides: \(sideName)")
-        .accessibilityHint(mode == .together ? "Switches to logging each side separately" : "Switches to logging both sides together")
+        .accessibilityHint("Choose how the sides are logged")
     }
 
     private var sideName: String {
@@ -398,6 +426,9 @@ struct ExerciseCard: View {
     private func change(to newMode: SideMode) {
         if newMode == .together, mode == .perSide, model.mergeLosesData(block.exercise) {
             askingWhichSide = true
+        } else if mode == .perSide, newMode == .leftOnly || newMode == .rightOnly,
+                  block.sets.contains(where: { $0.side == (newMode == .leftOnly ? .right : .left) && !$0.isBlank }) {
+            droppingSide = newMode
         } else {
             model.setSideMode(newMode, for: block.exercise)
         }
@@ -406,23 +437,6 @@ struct ExerciseCard: View {
     // MARK: Card menu
 
     @ViewBuilder private var cardMenu: some View {
-        Section("Sides") {
-            Picker("Sides", selection: Binding(get: { mode }, set: change(to:))) {
-                Label("Both together", systemImage: "arrow.left.and.right").tag(SideMode.together)
-                Label("Each side separately", systemImage: "rectangle.split.2x1").tag(SideMode.perSide)
-                Label("Left side only", systemImage: "l.square").tag(SideMode.leftOnly)
-                Label("Right side only", systemImage: "r.square").tag(SideMode.rightOnly)
-            }
-            .pickerStyle(.inline)
-            if mode == .perSide {
-                Picker("Link the two sides", selection: Binding(get: { linkChoice }, set: choose(link:))) {
-                    ForEach(LinkChoice.allCases, id: \.self) { choice in
-                        Label(choice.title, systemImage: choice.icon).tag(choice)
-                    }
-                }
-                .pickerStyle(.inline)
-            }
-        }
         Section {
             Menu {
                 Picker("Load means", selection: allSets(\.convention)) {
@@ -477,18 +491,6 @@ struct ExerciseCard: View {
             } label: {
                 Label("Add warm-up set", systemImage: "flame")
             }
-            Button {
-                model.moveExercise(block.exercise, by: -1)
-            } label: {
-                Label("Move up", systemImage: "arrow.up")
-            }
-            .disabled(isFirst)
-            Button {
-                model.moveExercise(block.exercise, by: 1)
-            } label: {
-                Label("Move down", systemImage: "arrow.down")
-            }
-            .disabled(isLast)
             Button { showingHistory = true } label: {
                 Label("History and records", systemImage: "chart.xyaxis.line")
             }
@@ -794,43 +796,9 @@ struct RoundRow: View {
                 Label(allDone ? "Mark \(round.isPair ? "both sides" : "set") not done" : "Mark \(round.isPair ? "both sides" : "set") done",
                       systemImage: allDone ? "circle" : "checkmark.circle.fill")
             }
-            if let first = round.members.first, first.convention != .bodyweight {
-                Text("Load step \(Format.number(model.loadStep(for: first.exercise, unit: first.loadUnit))) \(first.loadUnit.rawValue)")
-            }
-        }
-        Section {
-            Toggle(isOn: Binding(get: { round.isWarmup }, set: { on in each { $0.isWarmup = on } })) {
-                Label("Warm-up", systemImage: "flame")
-            }
-            Picker(selection: Binding(get: { round.members.first?.kind ?? .reps }, set: { kind in each { $0.kind = kind } })) {
-                Label("Reps", systemImage: "repeat").tag(SetKind.reps)
-                Label("Isometric hold", systemImage: "timer").tag(SetKind.hold)
-            } label: {
-                Label("Type", systemImage: "repeat")
-            }
-            .pickerStyle(.menu)
         }
         ForEach(round.members, id: \.id) { set in
             Section(round.isPair ? Format.side(set.side) : "") {
-                Menu {
-                    Picker("Pain", selection: field(set, \.pain)) {
-                        Text("Not recorded").tag(Double?.none)
-                        ForEach(Format.painSteps, id: \.self) { Text(Format.number($0)).tag(Double?.some($0)) }
-                    }
-                    Picker("Feels", selection: field(set, \.painType)) {
-                        Text("Not recorded").tag(PainType?.none)
-                        ForEach(PainType.allCases, id: \.self) { Text($0.rawValue.capitalized).tag(PainType?.some($0)) }
-                    }
-                } label: {
-                    Label(set.pain.map { "Pain \(Format.number($0))" + (set.painType.map { " · \($0.rawValue)" } ?? "") } ?? "Pain and how it feels", systemImage: "bolt.heart")
-                }
-                Picker(selection: field(set, \.repsInReserve)) {
-                    Text("Not recorded").tag(Double?.none)
-                    ForEach([0.0, 1, 2, 3, 4, 5], id: \.self) { Text(Format.number($0)).tag(Double?.some($0)) }
-                } label: {
-                    Label("Reps in reserve", systemImage: "gauge.with.dots.needle.33percent")
-                }
-                .pickerStyle(.menu)
                 Picker(selection: field(set, \.range)) {
                     Text("Not recorded").tag(RangeOfMotion?.none)
                     Text("Full").tag(RangeOfMotion?.some(.full))
@@ -1136,8 +1104,12 @@ struct SetCell: View {
     /// set's side, when the exercise loads an injured tissue.
     private var painLimit: (max: Double, injury: String)? {
         guard showPain else { return nil }
+        // Only injuries whose tissues this exercise loads (a quarter share or more); any tissue when it has no movement mapped.
+        let pattern = model.library.pattern(draft.pattern)
+        let loaded = Set((pattern?.links ?? []).filter { $0.share >= 0.25 }.map(\.tissue))
         let limits = model.injuries.compactMap { injury -> (max: Double, injury: String)? in
             guard injury.isActive, let max = injury.plan?.rule?.duringMax,
+                  pattern == nil || !loaded.isDisjoint(with: injury.tissues),
                   draft.side == .both || injury.side.bodySides.contains(draft.side) else { return nil }
             return (max, injury.label)
         }
@@ -1214,6 +1186,8 @@ struct PainChip: View {
     }
 }
 
+/// Pain on a set in two taps: open the chip, tap a number. How it feels is
+/// chosen first if wanted, since tapping a number closes the picker.
 struct PainPicker: View {
     @Binding var pain: Double?
     @Binding var type: PainType?
@@ -1226,23 +1200,6 @@ struct PainPicker: View {
                 Spacer()
                 Button("Not recorded") { pain = nil; type = nil; done() }.font(.footnote)
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 6), spacing: 6) {
-                ForEach(Format.painSteps, id: \.self) { step in
-                    let chosen = pain == step
-                    Button {
-                        pain = step
-                    } label: {
-                        Text(Format.number(step))
-                            .font(.callout.monospacedDigit().weight(chosen ? .bold : .regular))
-                            .frame(maxWidth: .infinity, minHeight: 34)
-                            .background(chosen ? Format.painColor(step) : Format.painColor(step).opacity(0.14),
-                                        in: RoundedRectangle(cornerRadius: 7))
-                            .foregroundStyle(chosen ? Color.white : Color.primary)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            Text("Feels").font(.subheadline.weight(.semibold)).padding(.top, 4)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
                 ForEach(PainType.allCases, id: \.self) { word in
                     let chosen = type == word
@@ -1257,12 +1214,29 @@ struct PainPicker: View {
                             .foregroundStyle(chosen ? Color.white : Color.primary)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Feels \(word.rawValue)")
+                    .accessibilityAddTraits(chosen ? .isSelected : [])
                 }
             }
-            Button("Done", action: done)
-                .buttonStyle(.borderedProminent)
-                .frame(maxWidth: .infinity)
-                .padding(.top, 4)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 6), spacing: 6) {
+                ForEach(Format.painSteps, id: \.self) { step in
+                    let chosen = pain == step
+                    Button {
+                        pain = step
+                        done()
+                    } label: {
+                        Text(Format.number(step))
+                            .font(.callout.monospacedDigit().weight(chosen ? .bold : .regular))
+                            .frame(maxWidth: .infinity, minHeight: 36)
+                            .background(chosen ? Format.painColor(step) : Format.painColor(step).opacity(0.14),
+                                        in: RoundedRectangle(cornerRadius: 7))
+                            .foregroundStyle(chosen ? Color.white : Color.primary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Format.number(step))
+                    .accessibilityAddTraits(chosen ? .isSelected : [])
+                }
+            }
         }
         .padding(16)
         .frame(width: 330)
