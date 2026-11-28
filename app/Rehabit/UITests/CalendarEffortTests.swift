@@ -111,11 +111,15 @@ final class CalendarEffortTests: XCTestCase {
         toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
         XCTAssertEqual(toggle.value as? String, "0")
         shot("07-setting-off")
+        // Settings is a sheet: close it before going back to the tabs.
+        app.buttons["Done"].firstMatch.tap()
         app.tabBars.buttons["Train"].tap()
         finishDemoWorkout(app)
-        XCTAssertTrue(app.navigationBars["How does it feel?"].waitForExistence(timeout: 6))
+        // The Session done sheet, without the effort question.
+        XCTAssertTrue(app.navigationBars["Session done"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["How hard was it?"].exists)
         XCTAssertFalse(app.staticTexts["effort-question"].exists)
-        shot("08-straight-to-checkins")
+        shot("08-session-done-no-effort")
     }
 
     // MARK: Calendar

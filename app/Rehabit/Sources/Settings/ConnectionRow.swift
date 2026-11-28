@@ -51,14 +51,24 @@ struct ConnectionStatus: Equatable {
 struct StatusLine: View {
     let status: ConnectionStatus
     var font: Font = .subheadline
+    /// An accessibility identifier for a status shown on its own (on a connection's page).
+    var id: String?
 
     var body: some View {
-        HStack(spacing: 6) {
+        let line = HStack(spacing: 6) {
             Circle()
                 .fill(status.on ? Palette.success : Color(.systemGray3))
                 .frame(width: 8, height: 8)
                 .accessibilityHidden(true)
             Text(status.text).font(font).foregroundStyle(.secondary)
+        }
+        if let id {
+            line.accessibilityElement(children: .ignore)
+                .accessibilityLabel(status.text)
+                .accessibilityAddTraits(.isStaticText)
+                .accessibilityIdentifier(id)
+        } else {
+            line
         }
     }
 }

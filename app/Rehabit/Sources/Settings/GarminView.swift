@@ -15,9 +15,7 @@ struct GarminView: View {
         Form {
             Section {
                 TimelineView(.everyMinute) { context in
-                    StatusLine(status: ConnectionStatus.garmin(log, now: context.date), font: .body)
-                        .accessibilityElement(children: .combine)
-                        .accessibilityIdentifier("garmin-status")
+                    StatusLine(status: ConnectionStatus.garmin(log, now: context.date), font: .body, id: "garmin-status")
                 }
                 if log.garminConnected {
                     if let result = log.lastResult[.garmin] {
@@ -38,7 +36,7 @@ struct GarminView: View {
             } footer: {
                 Text(log.garminConnected
                      ? "Reads HRV, resting heart rate, sleep, steps and activities; writes nothing."
-                     : "Paste the personal API key from your Garmin Connect account. It stays in this phone's Keychain.")
+                     : "Make a personal API key in your Garmin Connect account at connect.garmin.com, then paste it here. It stays in this phone's Keychain.")
             }
             if log.garminConnected {
                 Section {

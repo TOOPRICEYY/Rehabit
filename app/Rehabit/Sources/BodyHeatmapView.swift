@@ -404,7 +404,7 @@ struct TissueDetailSheet: View {
                         VStack(alignment: .trailing, spacing: 2) {
                             Text(ratioWords(detail)).font(.headline)
                             if compared {
-                                Text("usual week \(Int(detail.usualWeek.rounded()))").font(.caption).foregroundStyle(.secondary)
+                                Text("usual week \(Int((detail.usualWeek ?? 0).rounded()))").font(.caption).foregroundStyle(.secondary)
                             }
                         }
                     }

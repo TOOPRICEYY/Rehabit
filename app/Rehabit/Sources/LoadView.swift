@@ -50,20 +50,20 @@ struct LoadListView: View {
                         }
                         // The bar is this week; the tick is a usual week.
                         GeometryReader { geometry in
-                            let scale = max(week.week, week.usualWeek, 1) * 1.1
+                            let scale = max(week.week, (week.usualWeek ?? 0), 1) * 1.1
                             ZStack(alignment: .leading) {
                                 Capsule().fill(.quaternary)
                                 Capsule().fill(.tint)
                                     .frame(width: geometry.size.width * week.week / scale)
-                                if week.usualWeek > 0 {
+                                if (week.usualWeek ?? 0) > 0 {
                                     Rectangle().fill(.primary)
                                         .frame(width: 2)
-                                        .offset(x: geometry.size.width * week.usualWeek / scale)
+                                        .offset(x: geometry.size.width * (week.usualWeek ?? 0) / scale)
                                 }
                             }
                         }
                         .frame(height: 8)
-                        Text("\(Int(week.week.rounded())) effective reps this week, usually \(Int(week.usualWeek.rounded()))")
+                        Text("\(Int(week.week.rounded())) effective reps this week, usually \(Int((week.usualWeek ?? 0).rounded()))")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     .padding(.vertical, 2)

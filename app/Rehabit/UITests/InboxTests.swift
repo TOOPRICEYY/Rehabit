@@ -18,11 +18,12 @@ final class InboxTests: XCTestCase {
 
     private func openMacSync(_ app: XCUIApplication) {
         app.buttons["Settings"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
         let mac = app.buttons["connection-mac"]
-        XCTAssertTrue(mac.waitForExistence(timeout: 5))
         var tries = 0
-        while !mac.isHittable && tries < 6 { app.swipeUp(); tries += 1 }
-        XCTAssertTrue(mac.label.contains("to review"), "row says \(mac.label)")
+        while !(mac.exists && mac.isHittable) && tries < 8 { app.swipeUp(); tries += 1 }
+        let words = mac.label + " " + String(describing: mac.value ?? "")
+        XCTAssertTrue(words.contains("to review"), "row says \(words)")
         mac.tap()
         XCTAssertTrue(app.navigationBars["Mac sync"].waitForExistence(timeout: 3))
     }

@@ -14,9 +14,7 @@ struct AppleHealthView: View {
         Form {
             Section {
                 TimelineView(.everyMinute) { context in
-                    StatusLine(status: ConnectionStatus.health(log, now: context.date), font: .body)
-                        .accessibilityElement(children: .combine)
-                        .accessibilityIdentifier("health-status")
+                    StatusLine(status: ConnectionStatus.health(log, now: context.date), font: .body, id: "health-status")
                 }
                 if log.healthConnected, let result = log.lastResult[.health] {
                     Text(result).font(.footnote).foregroundStyle(.secondary)
@@ -40,7 +38,7 @@ struct AppleHealthView: View {
                     .disabled(running)
                 }
             } footer: {
-                Text("Reads HRV, resting heart rate, sleep, steps and weight; writes nothing. The first read covers 90 days, later ones back to the last refresh.")
+                Text("Reads HRV, resting heart rate, sleep, steps and weight, and workouts (pickleball and others) with their steps and heart rate. Writes nothing. The first read covers 90 days, later ones back to the last refresh.")
             }
             if log.healthConnected {
                 Section {

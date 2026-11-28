@@ -43,6 +43,19 @@ final class SettingsDataTests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
     }
 
+    /// A row's label and value together, however SwiftUI splits them.
+    private func says(_ element: XCUIElement) -> String {
+        element.label + " " + String(describing: element.value ?? "")
+    }
+
+    /// Scrolls up, then down, until the element can be tapped.
+    private func find(_ element: XCUIElement, in app: XCUIApplication) {
+        var tries = 0
+        while !(element.exists && element.isHittable) && tries < 6 { app.swipeUp(); tries += 1 }
+        tries = 0
+        while !(element.exists && element.isHittable) && tries < 8 { app.swipeDown(); tries += 1 }
+    }
+
     func testBodyweightIsSavedAndCharted() {
         let app = launch()
         openSettings(app)
@@ -65,12 +78,12 @@ final class SettingsDataTests: XCTestCase {
         // Back in Settings the row shows the weight, and in kilograms once the unit changes.
         app.navigationBars.buttons["Settings"].firstMatch.tap()
         XCTAssertTrue(row(app, "Body weight").waitForExistence(timeout: 3))
-        XCTAssertTrue(row(app, "Body weight").label.contains("170 lb"), "row says \(row(app, "Body weight").label)")
+        XCTAssertTrue(says(row(app, "Body weight")).contains("170 lb"), "row says \(says(row(app, "Body weight")))")
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Unit'")).firstMatch.tap()
         let kg = app.buttons["kg"].firstMatch
         if kg.waitForExistence(timeout: 2) { kg.tap() }
         sleep(1)
-        XCTAssertTrue(row(app, "Body weight").label.contains("kg"), "row says \(row(app, "Body weight").label)")
+        XCTAssertTrue(says(row(app, "Body weight")).contains("kg"), "row says \(says(row(app, "Body weight")))")
         shot("03-in-kg")
     }
 
@@ -107,7 +120,7 @@ final class SettingsDataTests: XCTestCase {
             shot("12-restored")
             // Back in Settings the count is read again.
             app.navigationBars.buttons["Settings"].firstMatch.tap()
-            XCTAssertTrue(row(app, "Recently deleted").label.contains("None"), "row says \(row(app, "Recently deleted").label)")
+            XCTAssertTrue(says(row(app, "Recently deleted")).contains("None"), "row says \(says(row(app, "Recently deleted")))")
         }
     }
 
@@ -138,15 +151,19 @@ final class SettingsDataTests: XCTestCase {
         let health = app.buttons["connection-health"]
         reveal(health, in: app)
         XCTAssertTrue(health.exists)
-        XCTAssertTrue(app.buttons["connection-garmin"].exists)
-        XCTAssertTrue(app.buttons["connection-hevy"].exists)
-        XCTAssertTrue(app.buttons["connection-mac"].exists)
+        for id in ["connection-garmin", "connection-hevy", "connection-mac"] {
+            let other = app.buttons[id]
+            reveal(other, in: app)
+            XCTAssertTrue(other.exists, "\(id) is missing")
+        }
         shot("40-connections")
+        reveal(health, in: app)
+        if !health.isHittable { app.swipeDown() }
         health.tap()
         XCTAssertTrue(app.navigationBars["Apple Health"].waitForExistence(timeout: 3))
         let status = app.descendants(matching: .any)["health-status"].firstMatch
         XCTAssertTrue(status.waitForExistence(timeout: 3))
-        let words = status.label.isEmpty ? String(describing: status.value ?? "") : status.label
+        let words = says(status)
         XCTAssertTrue(["Not connected", "Connected", "Updated", "Not updated"].contains { words.contains($0) }, "status says \(words)")
         if words.contains("Not connected") {
             XCTAssertTrue(app.buttons["Connect"].exists)
@@ -175,16 +192,17 @@ final class SettingsDataTests: XCTestCase {
         app.swipeUp()
         sleep(1)
         shot("32-dark-large-data")
-        reveal(health, in: app)
-        if !health.isHittable { app.swipeDown() }
+        find(health, in: app)
         health.tap()
         XCTAssertTrue(app.navigationBars["Apple Health"].waitForExistence(timeout: 3))
         sleep(1)
         shot("33-dark-large-apple-health")
-        app.navigationBars.buttons["Settings"].firstMatch.tap()
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 3))
         let mac = app.buttons["connection-mac"]
-        reveal(mac, in: app)
+        find(mac, in: app)
         mac.tap()
+        XCTAssertTrue(app.navigationBars["Mac sync"].waitForExistence(timeout: 3))
         sleep(1)
         shot("34-dark-large-mac-sync")
         XCUIDevice.shared.appearance = .light
