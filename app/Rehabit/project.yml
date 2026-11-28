@@ -30,11 +30,13 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         NSHealthShareUsageDescription: >-
           Rehabit reads heart rate variability, resting heart rate, sleep, steps and body weight
-          to show them beside your training load. It never writes to Health.
+          to show them beside your training load, and, if you allow it, workouts and heart rate,
+          so sessions such as pickleball count toward load and steps are weighted by effort.
+          It never writes to Health.
         # Apple requires this key for any app with the HealthKit entitlement, even one that only reads.
         NSHealthUpdateUsageDescription: >-
-          Rehabit does not write to Health. It only reads heart rate variability, body weight,
-          resting heart rate, sleep and steps to show them beside your training load.
+          Rehabit does not write to Health. It only reads heart rate variability, resting heart rate,
+          sleep, steps, body weight, workouts and heart rate to show them beside your training load.
     entitlements:
       path: Rehabit.entitlements
       properties:

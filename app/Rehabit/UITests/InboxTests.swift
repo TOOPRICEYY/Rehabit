@@ -1,6 +1,8 @@
 import XCTest
 
-/// Records prepared on the Mac: the card, the review sheet and "Add all", with made-up injuries.
+/// Records prepared on the Mac: the card on Settings › Mac sync, the review
+/// sheet and "Add all", with made-up injuries. (Today shows the same card;
+/// these tests do not depend on where else it appears.)
 final class InboxTests: XCTestCase {
     override func setUp() {
         continueAfterFailure = true
@@ -14,23 +16,40 @@ final class InboxTests: XCTestCase {
         add(a)
     }
 
+    private func openMacSync(_ app: XCUIApplication) {
+        app.buttons["Settings"].firstMatch.tap()
+        let mac = app.buttons["connection-mac"]
+        XCTAssertTrue(mac.waitForExistence(timeout: 5))
+        var tries = 0
+        while !mac.isHittable && tries < 6 { app.swipeUp(); tries += 1 }
+        XCTAssertTrue(mac.label.contains("to review"), "row says \(mac.label)")
+        mac.tap()
+        XCTAssertTrue(app.navigationBars["Mac sync"].waitForExistence(timeout: 3))
+    }
+
+    private func card(_ app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'injuries are waiting'")).firstMatch
+    }
+
     func testReviewAndAddAll() {
         XCUIDevice.shared.appearance = .light
         let app = XCUIApplication()
         app.launchArguments = ["-demo-workout", "-demo-inbox"]
         app.launch()
-        app.tabBars.buttons["Rehab"].tap()
-        let card = app.buttons.matching(NSPredicate(format: "label CONTAINS 'injuries are waiting'")).firstMatch
-        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        openMacSync(app)
+        XCTAssertTrue(card(app).waitForExistence(timeout: 5))
         shot("01-card")
-        card.tap()
+        card(app).tap()
         XCTAssertTrue(app.buttons["Add all"].waitForExistence(timeout: 5))
         sleep(1)
         shot("02-review")
         app.buttons["Add all"].tap()
         sleep(1)
+        XCTAssertFalse(card(app).exists)
+        app.navigationBars.buttons["Settings"].firstMatch.tap()
+        app.buttons["Done"].firstMatch.tap()
+        app.tabBars.buttons["Rehab"].tap()
         XCTAssertTrue(app.staticTexts["Right hamstring strain"].waitForExistence(timeout: 5))
-        XCTAssertFalse(card.exists)
         shot("03-added")
     }
 
@@ -38,13 +57,16 @@ final class InboxTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-demo-workout", "-demo-inbox"]
         app.launch()
-        app.tabBars.buttons["Rehab"].tap()
-        let card = app.buttons.matching(NSPredicate(format: "label CONTAINS 'injuries are waiting'")).firstMatch
-        XCTAssertTrue(card.waitForExistence(timeout: 5))
-        card.tap()
+        openMacSync(app)
+        XCTAssertTrue(card(app).waitForExistence(timeout: 5))
+        card(app).tap()
         app.buttons["Not now"].tap()
         sleep(1)
-        XCTAssertTrue(card.exists)
+        XCTAssertTrue(card(app).exists)
+        app.navigationBars.buttons["Settings"].firstMatch.tap()
+        app.buttons["Done"].firstMatch.tap()
+        app.tabBars.buttons["Rehab"].tap()
+        sleep(1)
         XCTAssertFalse(app.staticTexts["Right hamstring strain"].exists)
     }
 }

@@ -423,10 +423,15 @@ public final class Store {
     }
 
     public func snapshotJSON(at time: Date = Date()) throws -> Data {
+        try Store.encodeSnapshot(try snapshot(at: time))
+    }
+
+    /// A snapshot as the export file holds it. Pure, so it can run off the main thread.
+    public static func encodeSnapshot(_ snapshot: Snapshot) throws -> Data {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = Stamp.encoding
         encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
-        return try encoder.encode(try snapshot(at: time))
+        return try encoder.encode(snapshot)
     }
 
     /// Reads a snapshot, record by record. A record this version cannot read

@@ -6,8 +6,20 @@ import RehabitCore
 struct HealthKitSource: HealthSource {
     let name = "apple_health"
     let store = HKHealthStore()
+    /// False for the automatic refresh: then `requestAccess` never shows
+    /// Apple's sheet, and answers false when the sheet would be needed.
+    var prompting = true
 
-    private var quantities: [(HKQuantityTypeIdentifier, String, HKStatisticsOptions, HKUnit)] {
+    static var isAvailable: Bool { HKHealthStore.isHealthDataAvailable() }
+
+    /// The daily values: sleep, steps, resting heart rate, HRV and body weight.
+    static var dailyTypes: Set<HKObjectType> {
+        var types: Set<HKObjectType> = [HKCategoryType(.sleepAnalysis)]
+        for (identifier, _, _, _) in quantities { types.insert(HKQuantityType(identifier)) }
+        return types
+    }
+
+    private static var quantities: [(HKQuantityTypeIdentifier, String, HKStatisticsOptions, HKUnit)] {
         [(.stepCount, MetricName.steps, .cumulativeSum, .count()),
          (.restingHeartRate, MetricName.restingHeartRate, .discreteAverage, HKUnit.count().unitDivided(by: .minute())),
          (.heartRateVariabilitySDNN, MetricName.hrvSDNN, .discreteAverage, .secondUnit(with: .milli)),
@@ -17,9 +29,8 @@ struct HealthKitSource: HealthSource {
 
     func requestAccess() async throws -> Bool {
         guard HKHealthStore.isHealthDataAvailable() else { return false }
-        var types: Set<HKObjectType> = [HKCategoryType(.sleepAnalysis)]
-        for (identifier, _, _, _) in quantities { types.insert(HKQuantityType(identifier)) }
-        try await store.requestAuthorization(toShare: [], read: types)
+        if !prompting { return !(await needsPermission(for: Self.dailyTypes)) }
+        try await store.requestAuthorization(toShare: [], read: Self.dailyTypes)
         return true
     }
 
@@ -30,7 +41,7 @@ struct HealthKitSource: HealthSource {
         let range = HKQuery.predicateForSamples(withStart: start, end: end)
         var out: [DailyMetric] = []
 
-        for (identifier, metric, options, unit) in quantities {
+        for (identifier, metric, options, unit) in Self.quantities {
             let descriptor = HKStatisticsCollectionQueryDescriptor(
                 predicate: .quantitySample(type: HKQuantityType(identifier), predicate: range),
                 options: options, anchorDate: calendar.startOfDay(for: start),
