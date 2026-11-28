@@ -1,60 +1,217 @@
 import RehabitCore
 import SwiftUI
 
-// MARK: On the injury screen
+// MARK: On the injury page
 
-/// The plan for an injury on its screen: who set it, the limits and each
-/// recent session against them, the milestones and the next visit. The
-/// limits are the person's or their therapist's; the app sets none.
-struct InjuryPlanSections: View {
+/// A limit as a small purple token: "Pain ≤ 3 during".
+struct LimitToken: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.subheadline.weight(.medium))
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(Palette.injury.opacity(0.15), in: Capsule())
+            .foregroundStyle(.primary)
+    }
+}
+
+/// The plan: the limits as tokens, who set them and the next visit, with
+/// an Edit pencil in the card's header.
+struct PlanCard: View {
     @Environment(AppModel.self) private var model
     let injury: Injury
     let onEdit: () -> Void
-    @State private var datingMilestone: Milestone?
 
     var body: some View {
         let plan = injury.plan ?? InjuryPlan()
-        Section {
-            if plan.isEmpty {
-                Text("No plan yet. Add the limits and milestones you or your therapist set.")
-                    .foregroundStyle(.secondary)
-                Button(action: onEdit) { Label("Add a plan", systemImage: "plus.circle") }
-            } else {
-                if !plan.setBy.isEmpty { LabeledContent("Set by", value: plan.setBy) }
-                if let rule = model.ruleText(for: injury) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Limits").font(.subheadline).foregroundStyle(.secondary)
-                        Text(rule)
-                    }
-                    .accessibilityElement(children: .combine)
-                }
-                if let visit = plan.nextVisit { LabeledContent("Next visit", value: visit.readable) }
-                Button(action: onEdit) { Label("Edit plan", systemImage: "pencil") }
-            }
-        } header: {
-            Text("Plan")
-        } footer: {
+        DashboardCard(title: "Plan", systemImage: "list.clipboard", tint: Palette.injury) {
             if !plan.isEmpty {
-                Text("These are the limits and milestones you or your therapist set. The app sets none of its own.")
+                Button(action: onEdit) { Image(systemName: "pencil").frame(minWidth: 44, minHeight: 44) }
+                    .accessibilityLabel("Edit plan")
+            }
+        } content: {
+            if plan.isEmpty {
+                Text("No plan yet").foregroundStyle(.secondary)
+                Button(action: onEdit) { Label("Add a plan", systemImage: "plus.circle") }
+                    .buttonStyle(.bordered)
+            } else {
+                let tokens = CoreStandIn.ruleShort(for: injury)
+                if !tokens.isEmpty {
+                    HStack(alignment: .center, spacing: 6) {
+                        WrapStack(spacing: 6) { ForEach(tokens, id: \.self) { LimitToken(text: $0) } }
+                        InfoButton(topic: .limits)
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("Limits: \(tokens.joined(separator: ", "))")
+                }
+                if let visit = plan.nextVisit {
+                    Label("Next visit \(visit.readable)", systemImage: "calendar.badge.clock")
+                        .font(.subheadline)
+                }
+                if !plan.setBy.isEmpty {
+                    Text("Set by \(plan.setBy)").font(.footnote).foregroundStyle(.secondary)
+                }
             }
         }
-        if plan.rule != nil {
-            let checks = model.ruleChecks(for: injury)
-            Section {
-                if checks.isEmpty {
-                    Text("No finished sessions in the last 4 weeks loaded this injury.").foregroundStyle(.secondary)
+    }
+}
+
+/// The sessions since the injury began against its limits: the counts in one
+/// line, then the last three, with the rest a push away.
+struct SessionsAgainstLimitsCard: View {
+    @Environment(AppModel.self) private var model
+    let injury: Injury
+
+    var body: some View {
+        let checks = model.ruleChecks(for: injury)
+        let tally = CoreStandIn.tally(checks)
+        DashboardCard(title: "Sessions against limits", systemImage: "checklist", tint: Palette.injury) {
+            if checks.isEmpty {
+                Text("No sessions in the last 4 weeks").foregroundStyle(.secondary)
+            } else {
+                TallyLine(tally: tally)
+                VStack(spacing: 10) {
+                    ForEach(checks.prefix(3)) { check in RuleCheckRow(check: check, rule: injury.plan?.rule) }
                 }
-                ForEach(checks) { check in RuleCheckRow(check: check) }
-            } header: {
-                Text("Sessions against the limits")
-            } footer: {
-                if !checks.isEmpty {
-                    Text("Last 4 weeks. A dashed circle means nothing was recorded to tell either way.")
+                if checks.count > 3 {
+                    NavigationLink {
+                        RuleChecksList(injuryID: injury.id)
+                    } label: {
+                        Label("All sessions (\(checks.count))", systemImage: "list.bullet")
+                    }
                 }
             }
         }
-        if !plan.milestones.isEmpty {
-            Section("Milestones") {
+    }
+}
+
+/// "5 ✓ · 1 ! · 3 ?", said in words to VoiceOver.
+struct TallyLine: View {
+    let tally: RuleTally
+
+    var body: some View {
+        HStack(spacing: 14) {
+            part(tally.within, .within)
+            part(tally.over, .over)
+            part(tally.unknown, .unknown)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(tally.within) within, \(tally.over) over, \(tally.unknown) not known")
+    }
+
+    private func part(_ n: Int, _ outcome: RuleOutcome) -> some View {
+        HStack(spacing: 4) {
+            Text("\(n)").font(.title3.bold().monospacedDigit()).fontDesign(.rounded)
+            OutcomeMark(outcome: outcome)
+        }
+    }
+}
+
+/// Every session against the limits, for the "All sessions" push.
+struct RuleChecksList: View {
+    @Environment(AppModel.self) private var model
+    let injuryID: String
+
+    var body: some View {
+        let injury = model.injuries.first { $0.id == injuryID }
+        List {
+            if let injury {
+                ForEach(model.ruleChecks(for: injury)) { RuleCheckRow(check: $0, rule: injury.plan?.rule) }
+            }
+        }
+        .navigationTitle("Sessions")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// One session and how it sat against the limits, as tokens. The mark is a
+/// shape and a word, never only a colour.
+struct RuleCheckRow: View {
+    let check: RuleCheck
+    let rule: PainRule?
+
+    private var outcome: RuleOutcome { CoreStandIn.outcome(check) }
+
+    private var word: String {
+        switch outcome {
+        case .within: return "Within"
+        case .over: return "Over"
+        case .unknown:
+            // One limit kept and the other not known is said as such, not as nothing known.
+            return [check.duringOutcome, check.settleOutcome].contains(.within) ? "Partly known" : "Not known"
+        }
+    }
+
+    var body: some View {
+        let tokens = CoreStandIn.tokens(check, rule: rule)
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            OutcomeMark(outcome: outcome)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(check.day.readable) · \(check.title)").font(.subheadline.weight(.semibold))
+                Text(tokens.map { "\($0.text) \(symbol($0.outcome))" }.joined(separator: " · "))
+                    .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 4)
+            Text(word).font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(check.day.readable), \(check.title). \(outcome == .unknown ? word : "\(word) the limits"). \(check.sentence)")
+        .accessibilityIdentifier("rule-check")
+    }
+
+    private func symbol(_ outcome: RuleOutcome) -> String {
+        switch outcome {
+        case .within: return "✓"
+        case .over: return "!"
+        case .unknown: return ""
+        }
+    }
+}
+
+/// Within is a plain check, over an exclamation mark in a circle, not known a
+/// dashed circle with a question mark.
+struct OutcomeMark: View {
+    let outcome: RuleOutcome
+    var size: CGFloat = 26
+
+    var body: some View {
+        Group {
+            switch outcome {
+            case .within:
+                Image(systemName: "checkmark")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(Palette.success)
+            case .over:
+                Image(systemName: "exclamationmark")
+                    .font(.footnote.weight(.heavy))
+                    .padding(4)
+                    .overlay(Circle().stroke(lineWidth: 1.5))
+                    .foregroundStyle(Palette.warning)
+            case .unknown:
+                Image(systemName: "questionmark")
+                    .font(.caption.weight(.semibold))
+                    .padding(4)
+                    .overlay(Circle().stroke(style: StrokeStyle(lineWidth: 1.5, dash: [3, 3])))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The milestones, each with a progress bar when it names a load or a count,
+/// and a box to tick by hand (touch and hold to give another day).
+struct MilestonesCard: View {
+    @Environment(AppModel.self) private var model
+    let injury: Injury
+    @State private var datingMilestone: Milestone?
+
+    var body: some View {
+        DashboardCard(title: "Milestones", systemImage: "flag.checkered", tint: Palette.injury) {
+            VStack(alignment: .leading, spacing: 14) {
                 ForEach(model.milestones(for: injury)) { progress in
                     MilestoneRow(progress: progress, text: model.milestoneText(progress.milestone)) {
                         model.setMilestone(progress.milestone.id, done: progress.milestone.doneOn == nil, for: injury)
@@ -71,82 +228,12 @@ struct InjuryPlanSections: View {
                     }
                 }
             }
-            .sheet(item: $datingMilestone) { milestone in
-                MilestoneDaySheet(milestone: milestone) { day in
-                    model.setMilestone(milestone.id, done: true, for: injury, on: day)
-                }
+        }
+        .sheet(item: $datingMilestone) { milestone in
+            MilestoneDaySheet(milestone: milestone) { day in
+                model.setMilestone(milestone.id, done: true, for: injury, on: day)
             }
         }
-    }
-}
-
-/// One session and how it sat against the limits. The mark is a shape and a
-/// word, never a colour: within is a plain check, over an exclamation mark,
-/// and not known a dashed circle with a question mark.
-private struct RuleCheckRow: View {
-    let check: RuleCheck
-
-    private var outcome: RuleOutcome {
-        let parts = [check.duringOutcome, check.settleOutcome].compactMap { $0 }
-        if parts.contains(.over) { return .over }
-        if parts.contains(.unknown) || parts.isEmpty { return .unknown }
-        return .within
-    }
-
-    private var word: String {
-        switch outcome {
-        case .within: return "Within"
-        case .over: return "Over"
-        case .unknown:
-            // One limit kept and the other not known is said as such, not as nothing known.
-            return [check.duringOutcome, check.settleOutcome].contains(.within) ? "Partly known" : "Not known"
-        }
-    }
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            OutcomeMark(outcome: outcome)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text("\(check.day.readable) · \(check.title)").font(.subheadline.weight(.semibold))
-                    Spacer(minLength: 8)
-                    Text(word).font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                }
-                Text(check.sentence).font(.subheadline).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(.vertical, 2)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(check.day.readable), \(check.title). \(outcome == .unknown ? word : "\(word) the limits"). \(check.sentence)")
-        .accessibilityIdentifier("rule-check")
-    }
-}
-
-private struct OutcomeMark: View {
-    let outcome: RuleOutcome
-
-    var body: some View {
-        Group {
-            switch outcome {
-            case .within:
-                Image(systemName: "checkmark")
-                    .font(.body.weight(.semibold))
-            case .over:
-                Image(systemName: "exclamationmark")
-                    .font(.body.weight(.heavy))
-                    .padding(4)
-                    .overlay(Circle().stroke(lineWidth: 1.5))
-            case .unknown:
-                Image(systemName: "questionmark")
-                    .font(.caption.weight(.semibold))
-                    .padding(5)
-                    .overlay(Circle().stroke(style: StrokeStyle(lineWidth: 1.5, dash: [3, 3])))
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .frame(width: 28, height: 28)
-        .accessibilityHidden(true)
     }
 }
 
@@ -158,45 +245,45 @@ private struct MilestoneRow: View {
     var body: some View {
         let byHand = progress.milestone.exercise == nil
         let title = progress.milestone.title
-        if byHand || progress.milestone.doneOn != nil || !progress.isReached {
-            Button(action: onToggle) {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Image(systemName: progress.milestone.doneOn == nil ? "square" : "checkmark.square.fill")
-                        .font(.title3)
-                        .foregroundStyle(Color.accentColor)
-                        .frame(width: 28)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(title.isEmpty ? text : title).foregroundStyle(.primary)
-                        if !byHand && !title.isEmpty && title != text {
-                            Text(text).font(.subheadline).foregroundStyle(.secondary)
-                        }
-                        Text(progress.sentence).font(.subheadline).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+        let name = title.isEmpty ? text : title
+        let numbers = CoreStandIn.numbers(progress)
+        // A set already met it: the flag says so and there is nothing to tick.
+        let tickable = byHand || progress.milestone.doneOn != nil || !progress.isReached
+        let content = HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Image(systemName: tickable ? (progress.milestone.doneOn == nil ? "square" : "checkmark.square.fill") : "flag.checkered")
+                .font(.title3)
+                .foregroundStyle(progress.isReached ? Palette.success : Color.accentColor)
+                .frame(width: 28)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(name).foregroundStyle(.primary)
+                if !byHand && name != text {
+                    Text(text).font(.subheadline).foregroundStyle(.secondary)
+                }
+                if let numbers, !progress.isReached {
+                    ProgressView(value: min(numbers.current / max(numbers.target, 0.0001), 1))
+                        .tint(Palette.injury)
+                    Text("\(Format.number(numbers.current)) of \(Format.number(numbers.target)) \(numbers.unit)")
+                        .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+                } else if let day = progress.reachedOn {
+                    Text(progress.milestone.doneOn != nil ? "Ticked \(day.readable)" : "Reached \(day.readable)")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
             }
-            .buttonStyle(.plain)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(title.isEmpty ? text : title). \(progress.sentence)")
-            .accessibilityHint(progress.milestone.doneOn == nil ? "Ticks it as done today. Touch and hold to pick another day." : "Takes the tick away")
-            .accessibilityAddTraits(progress.milestone.doneOn == nil ? [] : .isSelected)
-        } else {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Image(systemName: progress.isReached ? "flag.checkered" : "flag")
-                    .font(.title3)
-                    .frame(width: 28)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
-                    if !title.isEmpty && title != text { Text(title) }
-                    Text(text).font(title.isEmpty || title == text ? .body : .subheadline)
-                        .foregroundStyle(title.isEmpty || title == text ? .primary : .secondary)
-                    Text(progress.sentence).font(.subheadline).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(title.isEmpty ? "" : "\(title). ")\(text). \(progress.isReached ? "Reached" : "Not reached yet"). \(progress.sentence)")
+            Spacer(minLength: 0)
         }
+        .contentShape(Rectangle())
+        Group {
+            if tickable {
+                Button(action: onToggle) { content }
+                    .buttonStyle(.plain)
+                    .accessibilityHint(progress.milestone.doneOn == nil ? "Ticks it as done today. Touch and hold to pick another day." : "Takes the tick away")
+                    .accessibilityAddTraits(progress.milestone.doneOn == nil ? [] : .isSelected)
+            } else {
+                content
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(name). \(byHand || name == text ? "" : "\(text). ")\(progress.isReached ? "" : "Not reached yet. ")\(progress.sentence)")
     }
 }
 
@@ -245,7 +332,8 @@ struct InjuryPlanEditorView: View {
     @State private var setBy: SetByChoice?
     @State private var setByText = ""
     @State private var hasVisit = false
-    @State private var visit = Date()
+    /// Nil until a day is picked.
+    @State private var visit: Date?
     @State private var milestones: [Milestone] = []
     @State private var editing: MilestoneDraft?
     @State private var loaded = false
@@ -253,10 +341,6 @@ struct InjuryPlanEditorView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    Text("Record the limits and milestones you or your therapist agreed. The app does not suggest any; it only counts your sessions against what you enter here.")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                }
                 Section {
                     choice(.therapist, SetByChoice.therapistText)
                     choice(.me, SetByChoice.meText)
@@ -266,18 +350,20 @@ struct InjuryPlanEditorView: View {
                     }
                 } header: {
                     Text("Who set it")
+                } footer: {
+                    Text("From your therapist or your own.")
                 }
                 Section {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Most pain during a set")
-                        Text(duringMax.map { "No higher than \(Format.number($0)) out of 10." } ?? "No limit. Tap a number to set one.")
+                        Text(duringMax.map { "No higher than \(Format.number($0)) out of 10." } ?? "No limit")
                             .font(.caption).foregroundStyle(.secondary)
-                        PainChipStrip(value: $duringMax)
+                        ChipGrid.pain($duringMax)
                     }
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Settle within")
-                            Text("Hours after a session for pain to be back to the level before. Empty for no limit.")
+                            Text("Back to the level before. Empty for none.")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
@@ -289,9 +375,10 @@ struct InjuryPlanEditorView: View {
                         Text("The longest time that can be set is 60 hours.").font(.caption).foregroundStyle(.orange)
                     }
                 } header: {
-                    Text("Pain limits")
-                } footer: {
-                    Text("Each session that loads this injury is shown against these limits on the injury's screen.")
+                    HStack {
+                        Text("Pain limits")
+                        InfoButton(topic: .limits).textCase(nil)
+                    }
                 }
                 Section {
                     ForEach(milestones) { milestone in
@@ -310,19 +397,23 @@ struct InjuryPlanEditorView: View {
                     .onDelete { milestones.remove(atOffsets: $0) }
                     .onMove { milestones.move(fromOffsets: $0, toOffset: $1) }
                     Button {
-                        editing = MilestoneDraft()
+                        editing = MilestoneDraft(unit: model.profile.unit)
                     } label: {
                         Label("Add milestone", systemImage: "plus.circle")
                     }
                 } header: {
                     Text("Milestones")
-                } footer: {
-                    Text("With an exercise, a milestone is reached when a logged set meets it. Without one, you tick it yourself.")
                 }
                 Section {
                     Toggle("Next visit booked", isOn: $hasVisit)
                     if hasVisit {
-                        DatePicker("Next visit", selection: $visit, displayedComponents: .date)
+                        // Picked on purpose: turning the switch on does not quietly book today.
+                        DatePicker("Next visit", selection: Binding(get: { visit ?? Date() }, set: { visit = $0 }),
+                                   in: Calendar.current.startOfDay(for: Date())..., displayedComponents: .date)
+                            .datePickerStyle(.graphical)
+                        if visit == nil {
+                            Text("Pick the day").font(.footnote).foregroundStyle(.secondary)
+                        }
                     }
                 } header: {
                     Text("Next visit")
@@ -344,6 +435,7 @@ struct InjuryPlanEditorView: View {
                     else { milestones.append(saved) }
                 }
             }
+            .keyboardStepBar()
             .onAppear(perform: load)
         }
     }
@@ -394,7 +486,7 @@ struct InjuryPlanEditorView: View {
             return copy
         }
         let plan = InjuryPlan(rule: PainRule(duringMax: duringMax, settleHours: settleHours), milestones: kept,
-                              setBy: who, nextVisit: hasVisit ? Day(visit) : nil)
+                              setBy: who, nextVisit: hasVisit ? visit.map { Day($0) } : nil)
         current.plan = plan.isEmpty ? nil : plan
         model.save(current)
         dismiss()
@@ -408,12 +500,13 @@ struct MilestoneDraft: Identifiable {
     var exercise: String?
     var isHold = false
     var loadValue: Double?
-    var loadUnit: WeightUnit = .lb
+    var loadUnit: WeightUnit
     var count: Double?
     var maxPain: Double?
     var doneOn: Day?
 
-    init() {}
+    /// A new milestone, in the unit the person logs in.
+    init(unit: WeightUnit) { loadUnit = unit }
 
     @MainActor init(_ milestone: Milestone, model: AppModel) {
         id = milestone.id; title = milestone.title; exercise = milestone.exercise
@@ -457,9 +550,7 @@ struct MilestoneEditorView: View {
                 } header: {
                     Text("Exercise (optional)")
                 } footer: {
-                    Text(draft.exercise == nil
-                         ? "Without an exercise, you tick this milestone yourself on the injury's screen."
-                         : "Reached when a set of this exercise, on the injured side or both sides, meets everything below. Leave a field empty for any.")
+                    if draft.exercise != nil { Text("Leave a field empty for any.") }
                 }
                 if draft.exercise != nil {
                     Section("What a set needs") {
@@ -483,10 +574,9 @@ struct MilestoneEditorView: View {
                         }
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Pain on the set, at most")
-                            Text(draft.maxPain.map { "\(Format.number($0)) or less. A set with no pain recorded does not count." }
-                                 ?? "Any pain. Tap a number to set a most.")
+                            Text(draft.maxPain.map { "\(Format.number($0)) or less, and recorded on the set" } ?? "Any pain")
                                 .font(.caption).foregroundStyle(.secondary)
-                            PainChipStrip(value: $draft.maxPain)
+                            ChipGrid.pain($draft.maxPain)
                         }
                     }
                 }
@@ -501,6 +591,7 @@ struct MilestoneEditorView: View {
                         .disabled(draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && draft.exercise == nil)
                 }
             }
+            .keyboardStepBar()
             .sheet(isPresented: $picking) {
                 ExercisePickerView(title: "Choose exercise") { exercise, _ in
                     draft.exercise = exercise.name

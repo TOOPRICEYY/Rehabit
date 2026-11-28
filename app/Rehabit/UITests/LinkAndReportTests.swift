@@ -57,8 +57,16 @@ final class LinkAndReportTests: XCTestCase {
         app.launchArguments = ["-demo-workout"]
         app.launch()
         app.tabBars.buttons["Rehab"].tap()
-        let all = app.buttons["Report for all injuries"]
+        let menu = app.navigationBars.buttons["Share report"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        menu.tap()
+        XCTAssertTrue(app.buttons["Left quad strain"].waitForExistence(timeout: 3), "each active injury has its report")
+        let all = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'All active'")).firstMatch
         XCTAssertFalse(all.exists, "one injury has its own report")
+        shot("09-one-injury-menu")
+        // Tapping outside the menu closes it.
+        app.navigationBars["Rehab"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)).tap()
+        sleep(1)
         app.navigationBars.buttons["Add injury"].tap()
         let name = app.textFields["Name, such as Left pec strain"]
         XCTAssertTrue(name.waitForExistence(timeout: 3))
@@ -70,7 +78,10 @@ final class LinkAndReportTests: XCTestCase {
         XCTAssertTrue(use.waitForExistence(timeout: 3))
         use.tap()
         app.navigationBars.buttons["Save"].tap()
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        menu.tap()
         XCTAssertTrue(all.waitForExistence(timeout: 5))
+        XCTAssertEqual(all.label, "All active (2)")
         shot("10-all-injuries-row")
         all.tap()
         sleep(2)
@@ -133,7 +144,7 @@ final class LinkAndReportTests: XCTestCase {
         shot("30-over-limit")
     }
 
-    /// Check-ins at the largest text: the buttons stack instead of breaking words.
+    /// Check-ins at the largest text: each card saves itself, with no button bar to squeeze.
     func testCheckInsAtLargestText() {
         XCUIDevice.shared.appearance = .light
         let app = XCUIApplication()
@@ -143,12 +154,18 @@ final class LinkAndReportTests: XCTestCase {
         app.navigationBars.buttons["Finish"].tap()
         let keep = app.buttons["Keep them"]
         if keep.waitForExistence(timeout: 3) { keep.tap() }
-        let skip = app.buttons["effort-skip"]
-        if skip.waitForExistence(timeout: 5) { skip.tap() } else if app.buttons["Skip"].exists { app.buttons["Skip"].firstMatch.tap() }
-        let save = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Save'")).firstMatch
-        XCTAssertTrue(save.waitForExistence(timeout: 6))
-        sleep(1)
+        let half = app.buttons["Pain 0.5"].firstMatch
+        XCTAssertTrue(app.navigationBars["Session done"].waitForExistence(timeout: 6))
+        for _ in 0..<10 where !(half.exists && half.isHittable) { app.swipeUp() }
+        XCTAssertTrue(half.exists, "the card's chips are all there")
+        XCTAssertFalse(app.buttons["Unchanged"].exists, "no bottom bar")
         shot("40-checkins-axxxl")
-        XCTAssertTrue(app.buttons["Pain 0.5"].firstMatch.exists)
+        half.tap()
+        let save = app.buttons["checkin-save"].firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 3), "a chosen number brings the card's Save")
+        for _ in 0..<3 where !save.isHittable { app.swipeUp() }
+        shot("41-checkins-axxxl-chosen")
+        save.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["checkin-card"].waitForNonExistence(timeout: 5), "the card saved itself")
     }
 }

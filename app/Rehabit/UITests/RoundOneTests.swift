@@ -24,19 +24,19 @@ final class RoundOneTests: XCTestCase {
 
     func testCheckInRoundAndLogPain() {
         let app = launch()
-        app.tabBars.buttons["Today"].tap()
+        app.tabBars.buttons["Rehab"].tap()
         sleep(1)
         shot("01-round")
         let two = app.buttons["Pain 2"].firstMatch
         if two.waitForExistence(timeout: 3) {
             two.tap()
             shot("02-picked")
-            app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Save'")).firstMatch.tap()
+            app.buttons["checkin-save"].firstMatch.tap()
             sleep(1)
             shot("03-saved")
         }
-        app.navigationBars.buttons["Log pain now"].tap()
-        XCTAssertTrue(app.navigationBars["Log pain now"].waitForExistence(timeout: 3))
+        app.buttons["Log pain"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Log pain"].waitForExistence(timeout: 3))
         app.buttons["Pain 3"].firstMatch.tap()
         let context = app.textFields.firstMatch
         context.tap()
@@ -67,6 +67,9 @@ final class RoundOneTests: XCTestCase {
         let quad = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Left quad strain'")).firstMatch
         if quad.waitForExistence(timeout: 3) { quad.tap() }
         sleep(1)
+        let load = app.buttons["Load and symmetry"]
+        for _ in 0..<6 where !(load.exists && load.isHittable) { app.swipeUp() }
+        load.tap()
         app.swipeUp()
         sleep(1)
         shot("14-injury-left-right")
@@ -89,10 +92,11 @@ final class RoundOneTests: XCTestCase {
         shot("20-injury-top")
         app.swipeUp()
         sleep(1)
-        shot("21-load-and-pain")
-        let report = app.buttons["Report for your therapist"]
-        if !report.isHittable { app.swipeUp() }
-        report.tap()
+        shot("21-plan-and-more")
+        app.navigationBars.buttons["Share report"].tap()
+        let preview = app.buttons["Preview report"]
+        XCTAssertTrue(preview.waitForExistence(timeout: 3))
+        preview.tap()
         sleep(1)
         shot("22-report")
         app.swipeUp()

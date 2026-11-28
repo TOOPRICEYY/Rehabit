@@ -31,24 +31,15 @@ struct LoadPainChart: View {
         let scale = top / 10           // pain 10 sits at the top of the load axis
         let sideName = injury.side == .both ? (measure == .weightMoved ? "Weight moved" : "Load") : "\(Format.side(injury.side)) side"
         VStack(alignment: .leading, spacing: 10) {
-            Picker("Period", selection: $weeks) {
-                Text("2 weeks").tag(2)
-                Text("4 weeks").tag(4)
-                Text("8 weeks").tag(8)
-                Text("12 weeks").tag(12)
-            }
-            .pickerStyle(.segmented)
+            PeriodPicker(weeks: $weeks)
             Picker("Bars show", selection: $measure) {
                 Text("Effective reps").tag(Measure.effectiveReps)
                 Text("Weight moved").tag(Measure.weightMoved)
             }
             .pickerStyle(.segmented)
-            Text("Effective reps compare each side with its own usual weight; weight moved (\(unit), load x reps) compares the two sides directly.")
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
             let unweighed = days.reduce(0) { $0 + $1.unweighedSets }
             if measure == .weightMoved && unweighed > 0 {
-                Text("\(Format.count(unweighed, "set")) had no weight known: they count in effective reps, not in weight moved. Adding your body weight in Settings counts body-weight sets.")
+                Text("\(Format.count(unweighed, "set")) had no weight known.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -118,7 +109,21 @@ struct LoadPainChart: View {
                 }
             }
             .frame(height: 220)
+            .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(measure == .weightMoved ? "Weight moved in \(unit)" : "Effective reps") on the \(injury.side == .both ? "injury" : sideName.lowercased()) and pain over \(weeks) weeks")
+            .accessibilityValue(detailText(days) ?? "No day chosen")
+            .accessibilityHint("Swipe up or down to move between days")
+            .accessibilityAdjustableAction { direction in
+                // VoiceOver steps through the days instead of tapping on the chart.
+                let all = days.map { Format.date($0.day) }
+                guard !all.isEmpty else { return }
+                let at = selected.flatMap { s in all.firstIndex { Calendar.current.isDate($0, inSameDayAs: s) } } ?? all.count - 1
+                switch direction {
+                case .increment: selected = all[min(at + 1, all.count - 1)]
+                case .decrement: selected = all[max(at - 1, 0)]
+                @unknown default: break
+                }
+            }
 
             dayDetail(days)
             HStack(spacing: 14) {
@@ -134,6 +139,14 @@ struct LoadPainChart: View {
     }
 
     @ViewBuilder private func dayDetail(_ days: [InjuryDay]) -> some View {
+        if let text = detailText(days) {
+            Text(text).font(.subheadline)
+        } else {
+            Text("Touch a day to see its numbers.").font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    private func detailText(_ days: [InjuryDay]) -> String? {
         if let selected, let d = days.first(where: { Calendar.current.isDate(Format.date($0.day), inSameDayAs: selected) }) {
             let amount = amounts(d)
             let what = measure == .weightMoved ? "weight moved" : "effective reps"
@@ -146,10 +159,9 @@ struct LoadPainChart: View {
             }
             if let during = d.setPain { parts.append("pain during sets up to \(Format.number(during))") }
             if let flare = d.flare { parts.append("flare-up \(Format.number(flare))") }
-            return AnyView(Text(parts.joined(separator: " · ")).font(.subheadline))
-        } else {
-            return AnyView(Text("Touch a day to see its numbers.").font(.caption).foregroundStyle(.secondary))
+            return parts.joined(separator: " · ")
         }
+        return nil
     }
 
     private func legend(_ color: Color, _ text: String, line: Bool) -> some View {
@@ -160,43 +172,71 @@ struct LoadPainChart: View {
     }
 }
 
+/// 2, 4, 8 or 12 weeks, for the chart and the report.
+struct PeriodPicker: View {
+    @Binding var weeks: Int
+
+    var body: some View {
+        Picker("Period", selection: $weeks) {
+            Text("2 weeks").tag(2)
+            Text("4 weeks").tag(4)
+            Text("8 weeks").tag(8)
+            Text("12 weeks").tag(12)
+        }
+        .pickerStyle(.segmented)
+    }
+}
+
+/// A report made only when it is shared, so building a menu of them costs nothing.
+struct LazyReport: Transferable {
+    let title: String
+    let make: @MainActor () -> String
+
+    static var transferRepresentation: some TransferRepresentation {
+        ProxyRepresentation { (report: LazyReport) in await report.make() }
+    }
+}
+
+/// Shares one injury's report, or one for several, as text.
+struct ReportShareLink: View {
+    let title: String
+    let label: String
+    var systemImage = "doc.text"
+    let make: @MainActor () -> String
+
+    var body: some View {
+        ShareLink(item: LazyReport(title: title, make: make), subject: Text(title), preview: SharePreview(title)) {
+            Label(label, systemImage: systemImage)
+        }
+    }
+}
+
 /// The core's plain report, shown, shared as text, or saved as a PDF.
 struct TherapistReportView: View {
     @Environment(AppModel.self) private var model
     let injury: Injury
     @State private var weeks = 4
     @State private var pdf: URL?
+    /// Each PDF made here, removed when the report closes: it holds health data.
+    @State private var made: [URL] = []
 
     var body: some View {
         let text = model.reportText(for: injury, days: weeks * 7)
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Picker("Period", selection: $weeks) {
-                    Text("2 weeks").tag(2)
-                    Text("4 weeks").tag(4)
-                    Text("8 weeks").tag(8)
-                    Text("12 weeks").tag(12)
-                }
-                .pickerStyle(.segmented)
-                HStack {
-                    ShareLink(item: text, subject: Text("Rehabit report: \(injury.label)"),
-                              preview: SharePreview("Rehabit report: \(injury.label)")) {
-                        Label("Share as text", systemImage: "square.and.arrow.up")
-                    }
+                PeriodPicker(weeks: $weeks)
+                Group {
                     if let pdf {
                         ShareLink(item: pdf) { Label("Share PDF", systemImage: "doc.richtext") }
                     } else {
-                        Button { pdf = renderPDF(text) } label: { Label("Make a PDF", systemImage: "doc.richtext") }
+                        Button {
+                            pdf = renderPDF(text)
+                            if let pdf { made.append(pdf) }
+                        } label: { Label("Make a PDF", systemImage: "doc.richtext") }
                     }
                 }
                 .buttonStyle(.bordered)
                 .font(.subheadline)
-                let unweighed = model.report(for: injury, days: weeks * 7).unweighedSets
-                if unweighed > 0 {
-                    Label("\(Format.count(unweighed, "set")) in this period had no weight known, so they are not in weight moved. Adding your body weight in Settings counts body-weight sets.",
-                          systemImage: "scalemass")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
                 MarkdownReport(text: text)
             }
             .padding(16)
@@ -212,6 +252,10 @@ struct TherapistReportView: View {
             }
         }
         .onChange(of: weeks) { _, _ in pdf = nil }
+        .onDisappear {
+            for url in made { try? FileManager.default.removeItem(at: url) }
+            made = []; pdf = nil
+        }
     }
 
     /// The same report laid out on A4-ish pages (a tall page, split by height).
@@ -236,6 +280,9 @@ struct TherapistReportView: View {
             } while offset < size.height
             pdf.closePDF()
             ok = true
+        }
+        if ok {
+            try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path)
         }
         return ok ? url : nil
     }
@@ -300,5 +347,138 @@ struct MarkdownReport: View {
 
     private func inline(_ s: String) -> AttributedString {
         (try? AttributedString(markdown: s)) ?? AttributedString(s)
+    }
+}
+
+/// Pain since the injury began: answers to check-ins as a line, flare-ups as
+/// bolts, pain during sets as faint bars on session days, and the plan's
+/// limit as a dashed line.
+struct PainTrendChart: View {
+    enum Range: String, CaseIterable { case twoWeeks = "2w", sixWeeks = "6w", all = "All" }
+
+    @Environment(AppModel.self) private var model
+    let injury: Injury
+    let onLogPain: () -> Void
+    @State private var range = Range.all
+
+    var body: some View {
+        let onset = injury.earliestOnset
+        let today = Day(Date())
+        let sinceOnset = max(1, today.days(since: onset) + 1)
+        let span: Int = switch range {
+        case .twoWeeks: min(14, sinceOnset)
+        case .sixWeeks: min(42, sinceOnset)
+        case .all: min(sinceOnset, 366)
+        }
+        let first = today.adding(-span + 1)
+        let start = Format.date(first)
+        let end = Format.date(today.adding(1))
+        let readings = model.painHistory(for: injury)
+            .filter { $0.pain != nil && ($0.answeredAt ?? $0.dueAt) >= start }
+            .sorted { ($0.answeredAt ?? $0.dueAt) < ($1.answeredAt ?? $1.dueAt) }
+        let answers = readings.filter { $0.moment != .flare }
+        let flares = readings.filter { $0.moment == .flare }
+        let during = model.timeline(for: injury, days: span).filter { $0.setPain != nil && $0.day >= first }
+        let limit = injury.plan?.rule?.duringMax
+
+        VStack(alignment: .leading, spacing: 10) {
+            if readings.isEmpty && during.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(range == .all ? "No pain readings yet" : "No pain readings in this period")
+                        .foregroundStyle(.secondary)
+                    if range == .all {
+                        Button(action: onLogPain) { Label("Log pain", systemImage: "waveform.path.ecg") }
+                            .buttonStyle(.bordered)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 120, alignment: .leading)
+            } else {
+                Chart {
+                    ForEach(during) { d in
+                        RuleMark(x: .value("Day", Format.date(d.day).addingTimeInterval(12 * 3600)),
+                                 yStart: .value("Pain", 0), yEnd: .value("Pain", d.setPain ?? 0))
+                            .lineStyle(StrokeStyle(lineWidth: 6, lineCap: .round))
+                            .foregroundStyle(Palette.injury.opacity(0.25))
+                            .accessibilityLabel("\(d.day.readable), pain during sets")
+                            .accessibilityValue(Format.number(d.setPain))
+                    }
+                    ForEach(answers) { check in
+                        let at = check.answeredAt ?? check.dueAt
+                        LineMark(x: .value("Time", at), y: .value("Pain", check.pain ?? 0))
+                            .foregroundStyle(Palette.injury)
+                            .interpolationMethod(.monotone)
+                        PointMark(x: .value("Time", at), y: .value("Pain", check.pain ?? 0))
+                            .foregroundStyle(Palette.pain(check.pain))
+                            .symbolSize(40)
+                            .accessibilityLabel("\(at.formatted(date: .abbreviated, time: .shortened)), \(check.moment.label)")
+                            .accessibilityValue("Pain \(Format.number(check.pain))")
+                    }
+                    ForEach(flares) { check in
+                        let at = check.answeredAt ?? check.dueAt
+                        PointMark(x: .value("Time", at), y: .value("Pain", check.pain ?? 0))
+                            .symbol {
+                                Image(systemName: "bolt.fill").font(.caption).foregroundStyle(Palette.warning)
+                            }
+                            .accessibilityLabel("\(at.formatted(date: .abbreviated, time: .shortened)), flare-up")
+                            .accessibilityValue("Pain \(Format.number(check.pain))")
+                    }
+                    if let limit {
+                        RuleMark(y: .value("Limit", limit))
+                            .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                            .foregroundStyle(Palette.warning)
+                            .annotation(position: .top, alignment: .leading) {
+                                Text("limit \(Format.number(limit))").font(.caption2).foregroundStyle(.secondary)
+                            }
+                            .accessibilityLabel("Limit")
+                            .accessibilityValue("Pain \(Format.number(limit))")
+                    }
+                }
+                .chartXScale(domain: start...end)
+                .chartYScale(domain: 0...10)
+                .chartYAxis { AxisMarks(position: .leading, values: [0, 5, 10]) }
+                .frame(height: 180)
+                .accessibilityIdentifier("pain-trend-chart")
+                legend(hasFlares: !flares.isEmpty, hasDuring: !during.isEmpty, hasLimit: limit != nil)
+            }
+            if sinceOnset > 14 {
+                Picker("Period", selection: $range) {
+                    Text("2 weeks").tag(Range.twoWeeks)
+                    if sinceOnset > 42 { Text("6 weeks").tag(Range.sixWeeks) }
+                    Text("Since it began").tag(Range.all)
+                }
+                .pickerStyle(.segmented)
+            }
+        }
+    }
+
+    private func legend(hasFlares: Bool, hasDuring: Bool, hasLimit: Bool) -> some View {
+        WrapStack(spacing: 12) {
+            HStack(spacing: 4) {
+                Capsule().fill(Palette.injury).frame(width: 14, height: 3)
+                Text("check-ins")
+            }
+            if hasFlares {
+                HStack(spacing: 4) {
+                    Image(systemName: "bolt.fill").foregroundStyle(Palette.warning)
+                    Text("flare-up")
+                }
+            }
+            if hasDuring {
+                HStack(spacing: 4) {
+                    Capsule().fill(Palette.injury.opacity(0.3)).frame(width: 5, height: 12)
+                    Text("during sets")
+                }
+            }
+            if hasLimit {
+                HStack(spacing: 4) {
+                    Rectangle().stroke(style: StrokeStyle(lineWidth: 1.5, dash: [3, 2])).foregroundStyle(Palette.warning)
+                        .frame(width: 14, height: 0.5)
+                    Text("limit")
+                }
+            }
+        }
+        .font(.caption2)
+        .foregroundStyle(.secondary)
+        .accessibilityHidden(true)
     }
 }
