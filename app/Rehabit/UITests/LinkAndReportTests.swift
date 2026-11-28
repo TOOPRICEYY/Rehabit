@@ -128,7 +128,7 @@ final class LinkAndReportTests: XCTestCase {
         app.navigationBars.buttons["Save"].tap()
 
         app.openTab("Train")
-        app.buttons["Resume workout"].tap()
+        app.buttons["Resume workout"].firstMatch.tap()
         let chip = any(app, "label BEGINSWITH 'Set 1, left, Single-Leg Extension' AND label ENDSWITH ', pain'")
         let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
         for _ in 0..<10 where !(chip.exists && chip.isHittable && chip.frame.minY < 600) {
