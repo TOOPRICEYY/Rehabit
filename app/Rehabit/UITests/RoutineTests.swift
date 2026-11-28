@@ -35,7 +35,7 @@ final class RoutineTests: XCTestCase {
         XCTAssertTrue(discard.waitForExistence(timeout: 5))
         discard.tap()
         app.buttons["Discard workout"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["Start workout"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["live-accessory"].waitForNonExistence(timeout: 5))
     }
 
     private func clear(_ field: XCUIElement) {
@@ -44,30 +44,30 @@ final class RoutineTests: XCTestCase {
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: length + 2))
     }
 
+    /// "See all" at the end of the row of routine cards on Train.
     private func openRoutines(_ app: XCUIApplication) {
-        let routines = app.buttons["Routines"]
-        if !routines.exists { for _ in 0..<3 where !routines.exists { app.swipeDown() } }
-        if !routines.exists { for _ in 0..<4 where !routines.exists { app.swipeUp() } }
-        routines.tap()
+        let all = app.buttons["routine-see-all"]
+        for _ in 0..<3 where !all.exists { app.swipeDown() }
+        XCTAssertTrue(all.waitForExistence(timeout: 5))
+        let cards = app.scrollViews.containing(.button, identifier: "routine-see-all").firstMatch
+        for _ in 0..<4 where !all.isHittable { cards.swipeLeft() }
+        all.tap()
+        XCTAssertTrue(app.navigationBars["Routines"].waitForExistence(timeout: 5))
     }
 
     func testStartFromRoutine() {
         let app = launch()
-        openRoutines(app)
+        // The routine's card on Train starts it.
         let start = app.buttons["Start Lower B"]
         XCTAssertTrue(start.waitForExistence(timeout: 5))
-        shot("01-list-while-active")
+        shot("01-cards-while-active")
         start.tap()
-        XCTAssertTrue(app.alerts["A workout is in progress"].waitForExistence(timeout: 3))
+        // One is in progress: resume it, or throw it away and start this one.
+        let discardAndStart = app.buttons["Discard it and start"]
+        XCTAssertTrue(discardAndStart.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Resume it"].exists)
         shot("02-in-progress")
-        app.alerts.buttons["OK"].tap()
-        app.navigationBars.buttons.firstMatch.tap()
-
-        discardActive(app)
-        openRoutines(app)
-        XCTAssertTrue(start.waitForExistence(timeout: 5))
-        shot("03-list")
-        start.tap()
+        discardAndStart.tap()
         XCTAssertTrue(app.navigationBars["Workout"].waitForExistence(timeout: 5))
         XCTAssertTrue(element(app, containing: "Single-Leg Extension").waitForExistence(timeout: 3))
         shot("04-started")
@@ -100,6 +100,7 @@ final class RoutineTests: XCTestCase {
         shot("12-saved")
         app.alerts.buttons["OK"].tap()
         app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.buttons["Start Leg day"].waitForExistence(timeout: 5), "a card on Train")
         openRoutines(app)
         XCTAssertTrue(app.buttons["Start Leg day"].waitForExistence(timeout: 5))
         shot("13-in-list")
@@ -120,12 +121,13 @@ final class RoutineTests: XCTestCase {
         // The same from the history row's swipe action.
         app.navigationBars.buttons["Discard"].tap()
         app.buttons["Discard workout"].firstMatch.tap()
-        let back = app.navigationBars.buttons["Workouts"]
+        let back = app.navigationBars.buttons["Train"]
         XCTAssertTrue(back.waitForExistence(timeout: 5))
         sleep(1)
         back.tap()
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Lower A'")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 5))
+        for _ in 0..<4 where !row.isHittable { app.swipeUp() }
         row.swipeRight()
         let again = app.buttons["Repeat"].firstMatch
         XCTAssertTrue(again.waitForExistence(timeout: 3))
@@ -175,5 +177,25 @@ final class RoutineTests: XCTestCase {
         XCUIDevice.shared.appearance = .dark
         sleep(1)
         shot("35-dark")
+        XCUIDevice.shared.appearance = .light
+    }
+
+    /// The + menu on Train: Empty workout, From routine…, Log activity.
+    func testAddMenu() {
+        let app = launch()
+        discardActive(app)
+        app.buttons["train-add"].tap()
+        XCTAssertTrue(app.buttons["Empty workout"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Log activity"].exists)
+        let fromRoutine = app.buttons["From routine…"]
+        XCTAssertTrue(fromRoutine.exists)
+        shot("40-add-menu")
+        fromRoutine.tap()
+        let lowerB = app.buttons["Lower B"]
+        XCTAssertTrue(lowerB.waitForExistence(timeout: 3))
+        shot("41-from-routine")
+        lowerB.tap()
+        XCTAssertTrue(app.navigationBars["Workout"].waitForExistence(timeout: 5))
+        XCTAssertTrue(element(app, containing: "Single-Leg Extension").waitForExistence(timeout: 3))
     }
 }

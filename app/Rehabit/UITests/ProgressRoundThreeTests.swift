@@ -28,10 +28,12 @@ final class ProgressRoundThreeTests: XCTestCase {
 
     private func openCalfRaise(_ app: XCUIApplication) {
         app.tabBars.buttons["Train"].tap()
-        let exercises = app.buttons["Exercises"]
-        for _ in 0..<4 where !exercises.isHittable { app.swipeUp() }
-        XCTAssertTrue(exercises.waitForExistence(timeout: 5))
-        exercises.tap()
+        // Train's search lists the exercises.
+        let search = app.searchFields.firstMatch
+        if !search.waitForExistence(timeout: 3) { app.swipeDown() }
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("Calf")
         let calf = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Single-Leg Calf Raise'")).firstMatch
         XCTAssertTrue(calf.waitForExistence(timeout: 5))
         calf.tap()
@@ -60,26 +62,26 @@ final class ProgressRoundThreeTests: XCTestCase {
     func testWeekCard() {
         let app = launch()
         app.tabBars.buttons["Train"].tap()
-        sleep(1)
+        let stats = app.descendants(matching: .any)["train-week-stats"]
+        XCTAssertTrue(stats.waitForExistence(timeout: 5))
         shot("10-week-card-no-effort")
-        // Finish the demo's workout in progress with an effort, so the week has a session load.
+        // Finish the demo's workout in progress with an effort. The session load
+        // shows once at least half the week's sessions have an effort.
         app.buttons["Resume workout"].firstMatch.tap()
         let finish = app.navigationBars.buttons["Finish"]
         XCTAssertTrue(finish.waitForExistence(timeout: 5))
         finish.tap()
         let keep = app.buttons["Keep them"]
         if keep.waitForExistence(timeout: 3) { keep.tap() }
-        XCTAssertTrue(app.navigationBars["Session effort"].waitForExistence(timeout: 6))
-        app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Effort 7'")).firstMatch.tap()
-        app.buttons["effort-save"].tap()
-        let checks = app.navigationBars["How does it feel?"]
-        if checks.waitForExistence(timeout: 6), checks.buttons["Done"].exists { checks.buttons["Done"].tap() }
-        XCTAssertTrue(app.buttons["Start workout"].waitForExistence(timeout: 5))
-        let load = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Session load'")).firstMatch
-        XCTAssertTrue(load.waitForExistence(timeout: 3))
-        for _ in 0..<3 where !load.isHittable { app.swipeUp() }
+        XCTAssertTrue(app.navigationBars["Session done"].waitForExistence(timeout: 10))
+        let seven = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Effort 7'")).firstMatch
+        for _ in 0..<3 where !(seven.exists && seven.isHittable) { app.swipeUp() }
+        seven.tap()
+        app.buttons["session-done"].tap()
+        XCTAssertTrue(app.buttons["live-accessory"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(stats.waitForExistence(timeout: 3))
         sleep(1)
-        shot("11-week-card-session-load")
+        shot("11-week-card-after-effort")
     }
 
     private func openLeftQuads(_ app: XCUIApplication) {

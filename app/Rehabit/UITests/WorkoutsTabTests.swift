@@ -1,8 +1,8 @@
 import XCTest
 
-/// The Workouts tab: deleting from History with a confirmation and Undo, the
-/// review of a visit recorded by both the watch and the phone, and the card
-/// comparing this week with the usual ones, on demo data.
+/// The Train tab: deleting from the history with a confirmation and Undo, the
+/// week's numbers, List and Month, and swiping between months, on demo data.
+/// (The overlap card and the recovery card moved to Today.)
 final class WorkoutsTabTests: XCTestCase {
     override func setUp() {
         continueAfterFailure = true
@@ -74,66 +74,109 @@ final class WorkoutsTabTests: XCTestCase {
         shot("05-banner-gone")
     }
 
-    private func openReview(_ app: XCUIApplication, shotName: String) {
-        let card = app.buttons["overlap-card"]
-        reveal(app, card)
-        XCTAssertTrue(card.waitForExistence(timeout: 5))
-        XCTAssertTrue(card.label.contains("Your watch and Rehabit both recorded this visit"))
-        shot(shotName)
-        card.tap()
-        XCTAssertTrue(app.navigationBars["Same visit"].waitForExistence(timeout: 3))
+    func testWeekStatsAndRows() {
+        let app = launch(["-demo-activity"])
+        let stats = app.descendants(matching: .any)["train-week-stats"]
+        reveal(app, stats)
+        XCTAssertTrue(stats.waitForExistence(timeout: 5))
+        XCTAssertTrue(element(app, containing: "working sets").exists)
+        XCTAssertTrue(element(app, containing: "volume").exists)
+        // No effort given yet this week, so no session load.
+        XCTAssertFalse(element(app, containing: "session load").exists)
+        let lowerA = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Lower A'")).firstMatch
+        reveal(app, lowerA)
+        XCTAssertTrue(lowerA.label.contains("3 exercises"), lowerA.label)
+        XCTAssertTrue(lowerA.label.contains("sets"), lowerA.label)
+        shot("20-list")
+        // An activity has nothing to repeat.
+        let run = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Morning Run'")).firstMatch
+        reveal(app, run)
+        run.swipeRight()
+        XCTAssertFalse(app.buttons["Repeat"].waitForExistence(timeout: 2))
     }
 
-    func testOverlapProposedSidesThenRemove() {
-        let app = launch(["-demo-overlap"])
-        openReview(app, shotName: "10-overlap-card")
-        XCTAssertTrue(element(app, containing: "with no side").exists)
-        XCTAssertTrue(element(app, containing: "may be the same work recorded twice").exists)
-        shot("11-review")
-        app.swipeUp()
-        shot("12-review-actions")
-
-        app.buttons["Use the proposed sides"].tap()
-        XCTAssertTrue(app.buttons["Use the proposed sides"].waitForNonExistence(timeout: 3))
-        XCTAssertTrue(app.buttons["Remove the repeated sets"].exists)
-        shot("13-after-sides")
-
-        app.buttons["Remove the repeated sets"].tap()
-        XCTAssertTrue(app.staticTexts["Remove 2 sets from Strength?"].waitForExistence(timeout: 3))
-        shot("14-remove-confirm")
-        app.alerts.buttons["Remove the repeated sets"].tap()
-        XCTAssertTrue(app.staticTexts["Nothing left to review."].waitForExistence(timeout: 3))
-        shot("15-nothing-left")
-        app.buttons["Done"].tap()
-        XCTAssertTrue(app.buttons["overlap-card"].waitForNonExistence(timeout: 3))
-        shot("16-card-gone")
-    }
-
-    func testOverlapKeepBoth() {
-        let app = launch(["-demo-overlap", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"],
-                         dark: true)
-        openReview(app, shotName: "19-overlap-card-large-dark")
-        shot("20-review-large-dark")
-        let keep = app.buttons["Keep both as they are"]
-        reveal(app, keep)
-        shot("21-review-large-dark-actions")
-        keep.tap()
-        XCTAssertTrue(app.staticTexts["Nothing left to review."].waitForExistence(timeout: 3))
-        app.buttons["Done"].tap()
-        XCTAssertTrue(app.buttons["overlap-card"].waitForNonExistence(timeout: 3))
-    }
-
-    func testRecoveryCard() {
+    func testListMonthAndSwipe() {
         let app = launch()
-        XCTAssertTrue(app.staticTexts["This week against your usual"].firstMatch.waitForExistence(timeout: 5)
-                      || app.staticTexts["THIS WEEK AGAINST YOUR USUAL"].firstMatch.exists)
-        XCTAssertTrue(element(app, containing: "Left quadriceps:").waitForExistence(timeout: 5))
-        XCTAssertTrue(element(app, containing: "Steps:").waitForExistence(timeout: 10))
-        shot("30-recovery")
-        app.terminate()
+        let picker = app.segmentedControls["train-mode"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        picker.buttons["Month"].tap()
+        let month = app.staticTexts["calendar-month"]
+        XCTAssertTrue(month.waitForExistence(timeout: 3))
+        let thisMonth = month.label
+        XCTAssertFalse(app.buttons["Next month"].isEnabled, "no months to come")
 
-        let dark = launch(["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"], dark: true)
-        XCTAssertTrue(element(dark, containing: "Steps:").waitForExistence(timeout: 10))
-        shot("31-recovery-large-dark")
+        // Today is chosen to begin with: its sessions show under the grid.
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        let today = app.buttons["calendar-day-\(formatter.string(from: Date()))"]
+        XCTAssertTrue(today.exists)
+        XCTAssertTrue(today.isSelected, "today is chosen by default")
+        XCTAssertTrue(app.staticTexts["Today"].exists || app.staticTexts["TODAY"].exists)
+        let tomorrow = app.buttons["calendar-day-\(formatter.string(from: Date().addingTimeInterval(86_400)))"]
+        if tomorrow.exists { XCTAssertFalse(tomorrow.isEnabled, "days to come cannot be chosen") }
+        shot("30-month")
+
+        // The legend is behind the (i).
+        app.buttons["calendar-legend"].tap()
+        XCTAssertTrue(app.staticTexts["Highest pain answered"].waitForExistence(timeout: 3))
+        shot("31-legend")
+        app.tap()
+        sleep(1)
+        if app.staticTexts["Highest pain answered"].exists {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)).tap()
+        }
+
+        // Swipe right for the month before, left to come back.
+        let grid = app.descendants(matching: .any)["calendar-grid"]
+        XCTAssertTrue(grid.exists)
+        grid.swipeRight()
+        XCTAssertTrue(month.waitForExistence(timeout: 3))
+        let deadline = Date().addingTimeInterval(3)
+        while month.label == thisMonth && Date() < deadline { usleep(200_000) }
+        XCTAssertNotEqual(month.label, thisMonth, "swiping right shows the month before")
+        XCTAssertTrue(app.buttons["Next month"].isEnabled)
+        shot("32-previous-month")
+        grid.swipeLeft()
+        let back = Date().addingTimeInterval(3)
+        while month.label != thisMonth && Date() < back { usleep(200_000) }
+        XCTAssertEqual(month.label, thisMonth)
+        // No further: this is the latest month.
+        grid.swipeLeft()
+        sleep(1)
+        XCTAssertEqual(month.label, thisMonth)
+
+        picker.buttons["List"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["train-week-stats"].waitForExistence(timeout: 3))
+    }
+
+    func testSearchOpensExerciseHistory() {
+        let app = launch()
+        let field = app.searchFields.firstMatch
+        if !field.waitForExistence(timeout: 3) { app.swipeDown() }
+        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        field.tap()
+        field.typeText("calf")
+        let calf = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Single-Leg Calf Raise'")).firstMatch
+        XCTAssertTrue(calf.waitForExistence(timeout: 3))
+        shot("40-search")
+        calf.tap()
+        XCTAssertTrue(app.navigationBars.matching(NSPredicate(format: "identifier BEGINSWITH 'Single-Leg Calf Raise'")).firstMatch
+            .waitForExistence(timeout: 5))
+    }
+
+    func testLargeTextDark() {
+        let app = launch(["-demo-activity", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"],
+                         dark: true)
+        sleep(1)
+        shot("50-ax3-dark-list")
+        app.swipeUp()
+        shot("51-ax3-dark-list-more")
+        app.swipeDown(); app.swipeDown()
+        app.segmentedControls["train-mode"].buttons["Month"].tap()
+        sleep(1)
+        shot("52-ax3-dark-month")
+        app.swipeUp()
+        shot("53-ax3-dark-month-day")
     }
 }

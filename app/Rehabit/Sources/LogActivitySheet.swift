@@ -13,7 +13,10 @@ struct LogActivitySheet: View {
     @State private var minutes: Double? = 60
     @State private var averageHR: Double?
     @State private var steps: Double?
-    @State private var filled = ""
+    /// Typed by hand: Apple Health no longer fills it in.
+    @State private var hrTyped = false
+    @State private var stepsTyped = false
+    @State private var filled = false
 
     private var title: String {
         let typed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -30,8 +33,6 @@ struct LogActivitySheet: View {
                     }
                     .accessibilityIdentifier("log-activity-kind")
                     TextField("Name (optional)", text: $name)
-                } footer: {
-                    Text("The kind sets which tissues it loads and how much.")
                 }
                 Section {
                     DatePicker("Started", selection: $start, in: ...Date())
@@ -44,17 +45,17 @@ struct LogActivitySheet: View {
                     HStack {
                         Text("Average heart rate")
                         Spacer()
-                        NumberField(title: "bpm", value: $averageHR, width: 70, decimal: false)
+                        NumberField(title: "Optional", value: typed($averageHR, $hrTyped), width: 90, decimal: false)
                             .accessibilityLabel("Average heart rate")
                     }
                     HStack {
                         Text("Steps")
                         Spacer()
-                        NumberField(title: "steps", value: $steps, width: 90, decimal: false)
+                        NumberField(title: "Optional", value: typed($steps, $stepsTyped), width: 90, decimal: false)
                             .accessibilityLabel("Steps")
                     }
                 } footer: {
-                    Text(filled.isEmpty ? "Heart rate and steps are optional. Without heart rate the effort is taken as moderate." : filled)
+                    if filled { Text("Filled in from Apple Health.") }
                 }
             }
             .keyboardDoneButton()
@@ -70,16 +71,23 @@ struct LogActivitySheet: View {
         }
     }
 
-    /// Steps and heart rate from Apple Health inside the window, when connected
-    /// and nothing was typed by hand.
+    /// A field's binding that remembers the person typed in it.
+    private func typed(_ value: Binding<Double?>, _ flag: Binding<Bool>) -> Binding<Double?> {
+        Binding(get: { value.wrappedValue }, set: { value.wrappedValue = $0; flag.wrappedValue = true })
+    }
+
+    /// Steps and heart rate from Apple Health inside the window, when connected.
+    /// A changed window replaces what was filled in before; a number typed by
+    /// hand is kept. A slower reading for an older window is dropped.
     private func fill() async {
         guard AutoRefresh.healthConnected, !Demo.isRunning, let minutes, minutes > 0 else { return }
         let source = HealthKitSource()
         guard !(await source.needsPermission(for: HealthKitSource.activityTypes)) else { return }
         let window = await source.window(from: start, to: start.addingTimeInterval(minutes * 60))
-        if averageHR == nil, let hr = window.averageHR { averageHR = hr.rounded() }
-        if steps == nil, let s = window.steps { steps = s.rounded() }
-        if window.averageHR != nil || window.steps != nil { filled = "Filled in from Apple Health for that time. Change them if they look wrong." }
+        guard !Task.isCancelled else { return }
+        if !hrTyped { averageHR = window.averageHR?.rounded() }
+        if !stepsTyped { steps = window.steps?.rounded() }
+        filled = (!hrTyped && window.averageHR != nil) || (!stepsTyped && window.steps != nil)
     }
 
     private func save() {

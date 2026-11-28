@@ -122,6 +122,7 @@ struct RatioBar: View {
 /// The ideas the app needs to explain, each in one place behind an (i).
 enum Explanation: String, Identifiable {
     case effectiveReps, usualWeek, limits, activityLoad, sameAsLast, stepWeighting
+    case sessionLoad
     var id: String { rawValue }
 
     var title: String {
@@ -132,6 +133,7 @@ enum Explanation: String, Identifiable {
         case .activityLoad: "Load from activities"
         case .sameAsLast: "Same as last"
         case .stepWeighting: "Steps and heart rate"
+        case .sessionLoad: "Session load"
         }
     }
 
@@ -149,6 +151,8 @@ enum Explanation: String, Identifiable {
             "Copies a number you gave in the last three days. Skipping leaves a question unanswered; it is never read as zero."
         case .stepWeighting:
             "Steps taken at a higher heart rate count for more: (heart rate − resting) ÷ (your walking heart rate − resting), between 0.3 and 4. Time inside recorded workouts is left out."
+        case .sessionLoad:
+            "How hard each session felt (0 to 10) times its minutes, added up over the week. Only sessions given an effort count, so it is shown once at least half of them have one."
         }
     }
 }

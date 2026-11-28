@@ -79,7 +79,9 @@ final class ActivityTests: XCTestCase {
         app.launchArguments = ["-demo-workout"]
         app.launch()
         app.tabBars.buttons["Train"].tap()
-        app.buttons["Log an activity"].tap()
+        // In Train's + menu.
+        app.buttons["train-add"].tap()
+        app.buttons["Log activity"].tap()
         XCTAssertTrue(app.navigationBars["Log an activity"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.navigationBars.buttons["Save"].isEnabled, "a kind is needed")
         app.descendants(matching: .any)["log-activity-kind"].firstMatch.tap()

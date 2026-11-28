@@ -52,7 +52,9 @@ final class RoundOneTests: XCTestCase {
         app.tabBars.buttons["Train"].tap()
         sleep(1)
         shot("10-week")
-        app.buttons["Exercises"].tap()
+        let search = app.searchFields.firstMatch
+        if !search.waitForExistence(timeout: 3) { app.swipeDown() }
+        search.tap()
         sleep(1)
         shot("11-exercises")
         let ext = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Single-Leg Extension'")).firstMatch
