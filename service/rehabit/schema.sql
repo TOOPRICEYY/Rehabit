@@ -155,7 +155,7 @@ CREATE TABLE IF NOT EXISTS flag (
   kind TEXT NOT NULL,
   scope_type TEXT NOT NULL,      -- tissue | exercise | activity
   scope TEXT NOT NULL,
-  exercise_id TEXT,              -- set for exercise-scoped flags
+  exercise_id TEXT,              -- the exercise of an exercise flag, the activity of an activity_jump
   side TEXT,
   value REAL,
   threshold REAL,

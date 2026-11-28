@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 
 from . import library
-from .ledger import Settings, _d, _median, activity_doses, reference_key, set_doses
+from .ledger import Settings, _d, _median, activity_doses, daily_steps, reference_key, set_doses
 
 
 @dataclass(frozen=True)
@@ -55,6 +55,8 @@ class Thresholds:
     heavy_day_percentile: float = 0.90 # a tissue's heavy day: in the top 10 percent of its own days
     heavy_pair_days: int = 2           # two heavy days this close together
     activity_jump: float = 1.5         # one activity's load against its 28-day typical session
+    material_share: float = 1.0        # a session counts on a tissue that walks daily when it adds
+                                       # at least this share of the tissue's usual whole day
 
 
 def _insert(con, day, kind, scope_type, scope, detail, side=None, value=None,
@@ -93,14 +95,19 @@ class _Own:
 
 def _heavy_pairs(con, t: Thresholds, tissue: str, side: str, by_day: dict[date, float]) -> None:
     """Two of a tissue's own heavy days (its top 10 percent, walking included)
-    within 48 hours of each other. Each day is judged against the trailing year
-    before it, the last fortnight left out, as the other percentile rules are."""
+    within 48 hours of each other. Each day is judged against the loaded days of
+    the trailing year before it, the last fortnight left out, as the other
+    percentile rules are. `by_day` holds only days with a load that was observed:
+    a day with none is, before a step record starts, a day nothing was counted
+    and not a day of rest, and a day whose only load is steps the ledger filled
+    in at the median is an estimate. Counting either made an ordinary walking
+    day read as heavy."""
     heavy: dict[date, float] = {}
     history: list[tuple[date, float]] = []
     for d in sorted(by_day):
         past = sorted(v for x, v in history if t.history_lag_days <= (d - x).days <= t.history_days)
         history.append((d, by_day[d]))
-        if len(past) < t.history_min or by_day[d] <= 0:
+        if len(past) < t.history_min:
             continue
         cut = past[min(len(past) - 1, int(t.heavy_day_percentile * len(past)))]
         if by_day[d] > cut:
@@ -115,43 +122,75 @@ def _heavy_pairs(con, t: Thresholds, tissue: str, side: str, by_day: dict[date, 
                                f" {by_day[x]:.0f}; its own heavy day starts at {cut:.0f}")
 
 
+def _usual_day(con) -> dict[tuple[str, str, date], tuple[float, float]]:
+    """Each tissue and side's usual whole day (the 28-day weighted mean of its
+    daily load) and the walking part of it, as they stood at the end of each day."""
+    return {(r["tissue_id"], r["side"], _d(r["day"])): (r["chronic"], r["walking_chronic"])
+            for r in con.execute("SELECT day, tissue_id, side, chronic, walking_chronic FROM tissue_load_day")}
+
+
+def _material(dose: float, usual: tuple[float, float] | None, t: Thresholds) -> bool:
+    """A dose worth a statement about a session: at least the least that counts
+    as loaded, and, on a tissue that walking loads every day, at least a usual
+    whole day on top of that day. Six effective reps from a short run on a calf
+    that walks forty a day is not a return and not a jump. A tissue that does not
+    walk is judged by the floor alone."""
+    whole, walking = usual or (0.0, 0.0)
+    return dose >= max(t.density_min_dose, whole * t.material_share if walking > 0 else 0.0)
+
+
 def _activity_jump_flags(con, t: Thresholds, settings: Settings) -> None:
     """One activity's load against the typical (median) session of the same kind
-    in the 28 days before, flagged on the tissues it loads most, both sides."""
+    in the 28 days before, flagged on the tissues it loads most, both sides, when
+    the session is material for that tissue (`_material`)."""
     by_pattern: dict[str, list[tuple[date, float]]] = defaultdict(list)
     for rec in activity_doses(con, settings):
         by_pattern[rec["row"]["exercise_id"]].append((rec["day"], rec["effective_reps"]))
+    usual = _usual_day(con)
     for pattern, sessions in by_pattern.items():
-        primes = [tissue for tissue, (_, role) in library.EXERCISES[pattern][2].items() if role == "prime"]
+        links = library.EXERCISES[pattern][2]
+        primes = [(tissue, share) for tissue, (share, role) in links.items() if role == "prime"]
         name = library.EXERCISES[pattern][0].split(" (")[0]
         for i, (d, reps) in enumerate(sessions):
             prior = [r for x, r in sessions[:i] if 0 < (d - x).days <= 28]
             if not prior or reps <= 0:
                 continue
             typical = _median(prior)
-            if typical > 0 and reps / typical >= t.activity_jump:
-                for tissue in primes:
-                    for side in ("left", "right"):
-                        _insert(con, d, "activity_jump", "tissue", tissue, side=side,
-                                value=round(reps / typical, 2), threshold=t.activity_jump,
-                                detail=f"{tissue} ({side}): {name} session of {reps:.0f} effective reps,"
-                                       f" {reps / typical:.1f} times the typical one of the 28 days before ({typical:.0f})")
+            if typical <= 0 or reps / typical < t.activity_jump:
+                continue
+            against = (f"the typical one of the {len(prior)} in the 28 days before" if len(prior) > 1
+                       else "the one other in the 28 days before")
+            for tissue, share in primes:
+                for side in ("left", "right"):
+                    if not _material(reps * share, usual.get((tissue, side, d - timedelta(days=1))), t):
+                        continue
+                    _insert(con, d, "activity_jump", "tissue", tissue, side=side, exercise_id=pattern,
+                            value=round(reps / typical, 2), threshold=t.activity_jump,
+                            detail=f"{tissue} ({side}): {name} session of {reps * share:.0f} effective reps,"
+                                   f" {reps / typical:.1f} times {against} ({typical * share:.0f})")
 
 
 def _tissue_flags(con, t: Thresholds) -> None:
-    # Total dose (training and walking) for the weekly spike; training alone for
-    # the flags about sessions (density, re-entry), since walking happens daily.
+    # Total dose (training and walking) for the weekly spike. For the flags about
+    # sessions (density, re-entry): training alone, since walking happens daily,
+    # and on a tissue that walks only training that is material (`_material`).
     series: dict[tuple[str, str], dict[date, float]] = defaultdict(dict)
     trained: dict[tuple[str, str], dict[date, float]] = defaultdict(dict)
+    observed: dict[tuple[str, str], dict[date, float]] = defaultdict(dict)
+    usual = _usual_day(con)
+    counted = set(daily_steps(con))        # days with a step reading; the ledger fills the rest
     for r in con.execute("SELECT day, tissue_id, side, dose, walking_dose FROM tissue_load_day"):
-        series[(r["tissue_id"], r["side"])][_d(r["day"])] = r["dose"]
-        trained[(r["tissue_id"], r["side"])][_d(r["day"])] = max(0.0, r["dose"] - r["walking_dose"])
+        key, d = (r["tissue_id"], r["side"]), _d(r["day"])
+        series[key][d] = r["dose"]
+        dose = max(0.0, r["dose"] - r["walking_dose"])
+        if dose > 0 or (r["walking_dose"] > 0 and d in counted):
+            observed[key][d] = r["dose"]
+        trained[key][d] = dose if _material(dose, usual.get((*key, d - timedelta(days=1))), t) else 0.0
     for (tissue, side), by_day in series.items():
-        _heavy_pairs(con, t, tissue, side, by_day)
+        _heavy_pairs(con, t, tissue, side, observed[(tissue, side)])
         training = trained[(tissue, side)]
         days = sorted(by_day)
-        loaded = [d for d in days if training[d] >= t.density_min_dose]
-        loaded_set = set(loaded)
+        loaded_set = {d for d in days if training[d] > 0}
         any_load = [d for d in days if by_day[d] > 0]
         first_load = any_load[0] if any_load else None
         last_loaded = re_entered = None
@@ -164,9 +203,12 @@ def _tissue_flags(con, t: Thresholds) -> None:
                 pass
             elif last_loaded and (d - last_loaded).days >= t.re_entry_days:
                 re_entered = d
+                gap = (d - last_loaded).days
+                walks = (usual.get((tissue, side, d - timedelta(days=1))) or (0.0, 0.0))[1] > 0
+                what = (f"trained beyond its usual day for the first time in {gap} days" if walks
+                        else f"loaded after {gap} days with none")
                 _insert(con, d, "re_entry", "tissue", tissue, side=side,
-                        value=(d - last_loaded).days, threshold=t.re_entry_days,
-                        detail=f"{tissue} ({side}) loaded after {(d - last_loaded).days} days with none")
+                        value=gap, threshold=t.re_entry_days, detail=f"{tissue} ({side}) {what}")
             elif re_entered and (d - re_entered).days <= t.re_entry_period_days:
                 _insert(con, d, "re_entry_period", "tissue", tissue, side=side,
                         value=(d - re_entered).days, threshold=t.re_entry_period_days,
@@ -190,7 +232,7 @@ def _tissue_flags(con, t: Thresholds) -> None:
                             detail=f"{tissue} ({side}) week is {ratio:.2f} times the mean of the previous four;"
                                    f" its own usual ceiling is {cut:.2f}")
             # Density: loaded on consecutive days, or many days in a short window.
-            if dose >= t.density_min_dose:
+            if dose > 0:
                 if (d - timedelta(days=1)) in loaded_set:
                     _insert(con, d, "density", "tissue", tissue, side=side, value=1, threshold=2,
                             detail=f"{tissue} ({side}) loaded again within 48 hours")

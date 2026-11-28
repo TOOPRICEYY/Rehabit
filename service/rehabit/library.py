@@ -247,7 +247,7 @@ _ACTIVITY_PATTERNS: list[tuple[str, str]] = [
     (r"stair|step ?mill|floor climb|stepper", "stair_climbing"),
     (r"\b(run|running|jog|jogging|treadmill)\b|ultra run|virtual run|obstacle", "running"),
     (r"\bhik(e|ing)\b|mountaineer|snowshoe|rucking", "hiking"),
-    (r"pickle ?ball", "pickleball"),
+    (r"\bpickle", "pickleball"),      # "Pickleball", "Pickle ball", "Pickle"
     (r"tennis|padel|squash|badminton|racquet|basketball|soccer|football|volleyball"
      r"|rugby|field hockey|lacrosse|ultimate|handball", "court_sports"),
     (r"cycl|bik(e|ing)|\bride\b|spin|stationary|peloton|assault|airdyne", "cycling"),

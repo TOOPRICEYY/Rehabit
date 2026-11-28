@@ -89,7 +89,18 @@ Android.
    resting), kept between 0.3 and 4, with steps inside a recorded workout and steps with
    no heart rate at 1. Two flags follow sessions on foot: `activity_jump` (a session's
    load 1.5 times the typical one of its kind in 28 days, on its main tissues) and
-   `heavy_pair` (two of a tissue's top-10-percent days within 48 hours).
+   `heavy_pair` (two of a tissue's top-10-percent days within 48 hours; the days it is
+   judged against are days with an observed load, so days before the step record and
+   days whose steps the ledger filled in at the median are left out).
+   A session is material to a tissue that walks every day only when it adds at least a
+   usual whole day of that tissue's load (`material_share`, 1.0). A five-minute run on a
+   calf that walks 8,000 steps a day is not a return from a layoff, not a loaded-again
+   day and not a jump. Tissues that do not walk keep the plain floor of 5 effective reps.
+   Run on a real record, the rules as first written raised 342 rows in a fortnight, most
+   of them one event said once for each tissue and side. `digest.py` turns rows into
+   statements: one sentence for each rule and day, naming every tissue it covers, with a
+   standing state (the weeks after a return) said once. The MCP tools return statements
+   by default and the rows on request.
    Steps also count as tissue dose (`ledger.py`, "walking"): each leg takes half the day's
    steps and every 100 steps on a leg count as one effective rep, mostly on the calf and
    Achilles with small shares for the thigh and hip. The weekly spike sees training and
