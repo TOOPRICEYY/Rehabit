@@ -185,12 +185,33 @@ extension AppModel {
         exercise.unilateral ? .perSide : .together
     }
 
-    /// Adds an exercise in a mode, or one more round if it is already in the workout.
+    /// Adds an exercise in a mode, or one more round if it is already in the
+    /// workout. An exercise done before comes with as many working rounds as
+    /// its last session had, each starting from the same set of that session.
+    /// The rounds after the first are a plan until touched or ticked: left
+    /// alone, they are not kept when the workout is finished.
     @discardableResult
     public func addExercise(_ exercise: CatalogueExercise, mode: SideMode) -> [WorkoutSet] {
         let existing = block(exercise.name)
         if !existing.sets.isEmpty { return addRound(to: existing) }
-        return addRound(exercise, sides: mode.sides)
+        var added = addRound(exercise, sides: mode.sides)
+        func working(_ side: Side) -> [WorkoutSet] {
+            previousSets(exercise: exercise.name, side: side).filter { !$0.isWarmup && $0.tag != .drop }
+        }
+        let rounds = min(8, mode.sides.map { working($0).count }.max() ?? 0)
+        guard rounds > 1 else { return added }
+        for round in 1..<rounds {
+            for set in addRound(exercise, sides: mode.sides) {
+                guard var next = activeSets.first(where: { $0.id == set.id }) else { continue }
+                let previous = working(next.side)
+                if round < previous.count { next.copyPrescription(from: previous[round]) }
+                update(next)
+                next.planned = true
+                update(next)
+                added.append(next)
+            }
+        }
+        return added
     }
 
     /// Adds one round: a set for each side given, each copying the last set

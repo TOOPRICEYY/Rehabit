@@ -235,7 +235,7 @@ public final class AppModel {
         set.updatedAt = now()
         attempt { try store.save(set) }
         allSets.append(set)
-        if isActive { activeSets.append(set) }
+        if isActive { activeSets.append(set) } else { loadCache.pastEdits += 1 }
         history = nil; nameIndex = nil
         return set
     }
@@ -265,11 +265,13 @@ public final class AppModel {
         allSets[index] = set
         if let i = activeSets.firstIndex(where: { $0.id == set.id }) { activeSets[i] = set }
         if moved { activeSets.sort { $0.position < $1.position } }      // kept in the order shown
+        if set.workoutID != active?.id { loadCache.pastEdits += 1 }
         history = nil; nameIndex = nil
     }
 
     public func removeSet(id: String) {
         attempt { try store.delete(WorkoutSet.self, id: id, at: now()) }
+        if allSets.contains(where: { $0.id == id && $0.workoutID != active?.id }) { loadCache.pastEdits += 1 }
         allSets.removeAll { $0.id == id }
         activeSets.removeAll { $0.id == id }
         history = nil; nameIndex = nil
@@ -295,6 +297,19 @@ public final class AppModel {
         library.catalogue.first { $0.name == set.exercise }
             ?? CatalogueExercise(name: set.exercise, pattern: set.pattern ?? "", convention: set.convention,
                                  unilateral: set.side != .both)
+    }
+
+    /// The exercises a typed text finds, their own and the catalogue's: the
+    /// closest match first, and among equal matches the one logged most. With
+    /// nothing typed: their own, then the catalogue in its order.
+    public func exerciseSearch(_ text: String) -> [CatalogueExercise] {
+        let everything = customExercises + library.catalogue
+        let query = Library.queryWords(text)
+        guard !query.isEmpty else { return everything }
+        return everything.enumerated().compactMap { index, entry -> (score: Int, used: Int, index: Int, entry: CatalogueExercise)? in
+            guard let score = Library.match(query, name: entry.name) else { return nil }
+            return (score, sets(named: entry.name).count, index, entry)
+        }.sorted { ($0.score, $0.used, -$0.index) > ($1.score, $1.used, -$1.index) }.map(\.entry)
     }
 
     /// Exercises the person has added themselves, newest first, for the picker.
@@ -349,13 +364,33 @@ public final class AppModel {
         workout.end = end
         workout.planned = nil
         workout.updatedAt = end
+        // Never named: named for what was done, so a list of sessions is not a list of "Workout".
+        if workout.title == "Workout" { workout.title = AppModel.title(for: activeSets) }
         let created = newChecks(for: workout, sets: activeSets, end: end)
         attempt {
             try store.save(workout)
             try store.saveAll(created)
+            // A routine was done when a session of it is kept, not when it was
+            // laid out: one started and left with nothing ticked was not done.
+            if var used = routines.first(where: { $0.id == workout.routineID }) {
+                used.lastUsed = end
+                try store.save(used)
+            }
         }
         reload()
         return created.filter { $0.moment == .afterSession }
+    }
+
+    /// A name for a session from its exercises, in the order done: "Squat,
+    /// Bench Press +2". The equipment in brackets is left out.
+    static func title(for sets: [WorkoutSet]) -> String {
+        var names: [String] = []
+        for set in sets.sorted(by: { $0.position < $1.position }) {
+            let plain = set.exercise.components(separatedBy: " (").first?.trimmingCharacters(in: .whitespaces) ?? set.exercise
+            if !plain.isEmpty, !names.contains(plain) { names.append(plain) }
+        }
+        guard !names.isEmpty else { return "Workout" }
+        return names.prefix(2).joined(separator: ", ") + (names.count > 2 ? " +\(names.count - 2)" : "")
     }
 
     /// Saves a change to a finished workout: its title, notes, start or end.
@@ -369,8 +404,10 @@ public final class AppModel {
         if let end = workout.end, end < workout.start { workout.end = workout.start }
         if workout.end == nil { workout.end = old.end ?? workout.start }   // a finished workout stays finished
         // The day is the date it was logged on where it was logged. It moves only
-        // with the start: notes edited after a flight must not move the session.
-        workout.startDay = workout.start == old.start ? old.startDay : Day(workout.start, in: zone)
+        // with the start, and by as many days as the start moved: notes edited
+        // after a flight, or a start put right by five minutes, must not move
+        // the session to the date it was here.
+        workout.startDay = old.startDay.adding(Day(workout.start, in: zone).days(since: Day(old.start, in: zone)))
         guard workout != old else { return }
         workout.updatedAt = now()
         attempt {

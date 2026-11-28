@@ -45,6 +45,14 @@ public struct InjuryExerciseLine: Equatable, Sendable {
     public let maxPain: Double?
 }
 
+/// Sessions with no sets that loaded an injury over a report's period.
+public struct InjuryActivityLine: Equatable, Sendable {
+    /// What they count as: "Pickleball".
+    public let activity: String
+    public let sessions: Int
+    public let minutes: Double
+}
+
 /// An injury's last weeks in numbers, for a physical therapist or a doctor.
 public struct InjuryReport: Equatable, Sendable {
     public let injury: Injury
@@ -72,6 +80,8 @@ public struct InjuryReport: Equatable, Sendable {
     /// Sets in the period that loaded the injury with no weight known: in the load, not in weight moved.
     public let unweighedSets: Int
     public let exercises: [InjuryExerciseLine]
+    /// Sessions with no sets (a game, a run, a ride) that loaded it, by what they count as.
+    public var activities: [InjuryActivityLine] = []
     public let symmetry: [SymmetryRow]
     /// Sessions that loaded the injury and have a reading before and a delayed one after.
     public let sessionsFollowed: Int
@@ -101,7 +111,7 @@ extension AppModel {
             var loaded = injury
             loaded.resolvedOn = nil
             let sets = sets(of: workout)
-            if !schedule.injuriesLoaded(by: sets, injuries: [loaded], library: library).isEmpty {
+            if !injuriesLoaded(by: workout, sets: sets, among: [loaded]).isEmpty {
                 trained.insert(workout.startDay)
                 if let pain = setPain(in: sets, for: injury) {
                     underLoad[workout.startDay] = max(underLoad[workout.startDay] ?? 0, pain)
@@ -228,10 +238,21 @@ extension AppModel {
                 if let h = summary.hoursToSettle { settled += 1; hours.append(h) }
             }
         }
+        // Games, runs and rides that loaded it: they have no sets, so they are in no exercise line.
+        var games: [String: (sessions: Int, minutes: Double)] = [:]
+        var past = injury
+        past.resolvedOn = nil
+        for workout in workouts where inPeriod(workout.startDay) && workout.activity != nil {
+            guard !injuriesLoaded(by: workout, sets: [], among: [past]).isEmpty, let pattern = countedPattern(workout) else { continue }
+            let full = library.pattern(pattern)?.name ?? pattern
+            let name = full.components(separatedBy: " (").first?.trimmingCharacters(in: .whitespaces) ?? full
+            games[name, default: (0, 0)].sessions += 1
+            games[name, default: (0, 0)].minutes += workout.minutes ?? 0
+        }
         hours.sort()
         let median = hours.isEmpty ? nil : (hours.count % 2 == 1 ? hours[hours.count / 2]
                                             : (hours[hours.count / 2 - 1] + hours[hours.count / 2]) / 2)
-        return InjuryReport(
+        var report = InjuryReport(
             injury: injury, start: start, end: end, days: line,
             recentPain: resting(end.adding(-6), end), earlierPain: resting(end.adding(-13), end.adding(-7)),
             answered: questions.filter { $0.pain != nil }.count,
@@ -247,6 +268,9 @@ extension AppModel {
             exercises: exercises, symmetry: symmetry(for: injury, days: span),
             sessionsFollowed: followed, sessionsLoading: loading, sessionsRaisedPain: raised,
             sessionsSettled: settled, medianHoursToSettle: median)
+        report.activities = games.map { InjuryActivityLine(activity: $0.key, sessions: $0.value.sessions, minutes: $0.value.minutes) }
+            .sorted { ($0.sessions, $1.activity) > ($1.sessions, $0.activity) }
+        return report
     }
 
     /// The report as plain Markdown, to share or print. It states what was
@@ -369,6 +393,13 @@ extension AppModel {
                 if let other = line.other { text += " Other side, latest: \(other)." }
                 if let pain = line.maxPain { text += " Highest pain during a set: \(n(pain))." }
                 out.append(text)
+            }
+        }
+        if !r.activities.isEmpty {
+            out.append("")
+            out.append("## Activities that load it")
+            for line in r.activities {
+                out.append("- \(line.activity): \(line.sessions) session\(line.sessions == 1 ? "" : "s"), \(n(line.minutes)) minutes in all.")
             }
         }
         let compared = r.symmetry.filter { $0.ratio != nil }

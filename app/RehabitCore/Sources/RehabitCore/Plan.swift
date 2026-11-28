@@ -376,10 +376,14 @@ extension AppModel {
             return MilestoneProgress(milestone: milestone, reachedOn: met.workoutDay, set: met,
                                      sentence: "Reached on \(met.workoutDay.readable): \(said(met)).")
         }
-        // Closest: the most parts met, then the heavier, then the longer.
+        // Closest: the most parts met, then the one whose worst number is nearest
+        // its target (18 of 20 at the load, not one rep far above it), then the heavier.
+        func share(_ have: Double?, of need: Double?) -> Double { need.map { $0 > 0 ? min(1, (have ?? 0) / $0) : 1 } ?? 1 }
         func score(_ set: WorkoutSet) -> (Int, Double, Double) {
             ((loadMet(set) ? 1 : 0) + (countMet(set) ? 1 : 0) + (painMet(set) ? 1 : 0),
-             (set.loadValue ?? 0) * set.loadUnit.kilograms, set.count ?? 0)
+             min(share(set.loadValue.map { $0 * set.loadUnit.kilograms }, of: milestone.loadValue.map { $0 * milestone.loadUnit.kilograms }),
+                 share(set.count, of: milestone.count)),
+             (set.loadValue ?? 0) * set.loadUnit.kilograms)
         }
         let closest = candidates.max { score($0) < score($1) }
         if let ticked = milestone.doneOn {

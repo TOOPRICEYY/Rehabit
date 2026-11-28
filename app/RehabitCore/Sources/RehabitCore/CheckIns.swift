@@ -170,7 +170,7 @@ extension AppModel {
     func newChecks(for workout: Workout, sets: [WorkoutSet], end: Date) -> [PainCheck] {
         let time = now()
         var out: [PainCheck] = []
-        for injury in schedule.injuriesLoaded(by: sets, injuries: injuries, library: library) {
+        for injury in injuriesLoaded(by: workout, sets: sets, among: injuries) {
             for check in schedule.checks(for: injury, workout: workout, endedAt: end) {
                 guard time.timeIntervalSince(check.dueAt) <= AppModel.window(check.moment) else { continue }
                 let done = checks.contains {
@@ -180,6 +180,20 @@ extension AppModel {
             }
         }
         return out
+    }
+
+    /// The active injuries among those given that a session loaded: through
+    /// its sets on the injured side, or, for a session with no sets (a game, a
+    /// run), through the activity it counts as, which loads both sides.
+    func injuriesLoaded(by workout: Workout, sets: [WorkoutSet], among candidates: [Injury]) -> [Injury] {
+        var loaded = schedule.injuriesLoaded(by: sets, injuries: candidates, library: library)
+        guard let links = library.pattern(countedPattern(workout))?.links else { return loaded }
+        let tissues = Set(links.filter { $0.share >= 0.25 }.map(\.tissue))
+        for injury in candidates where injury.isActive && !tissues.isDisjoint(with: injury.tissues)
+            && !loaded.contains(where: { $0.id == injury.id }) {
+            loaded.append(injury)
+        }
+        return loaded
     }
 
     /// The injury's most recent answer to a question. A flare-up logged in
@@ -331,12 +345,12 @@ extension AppModel {
     /// serves every session before it.
     public func settling(for workout: Workout) -> [SessionSettling] {
         guard let end = workout.end else { return [] }
-        let loaded = schedule.injuriesLoaded(by: sets(of: workout), injuries: injuries.map { injury in
+        let loaded = injuriesLoaded(by: workout, sets: sets(of: workout), among: injuries.map { injury in
             // An injury since resolved was still loaded by this session.
             var injury = injury
             if let resolved = injury.resolvedOn, resolved >= workout.startDay { injury.resolvedOn = nil }
             return injury
-        }, library: library)
+        })
         let until = end.addingTimeInterval(60 * 3600)
         return loaded.compactMap { loadedInjury in
             guard let injury = injuries.first(where: { $0.id == loadedInjury.id }) else { return nil }

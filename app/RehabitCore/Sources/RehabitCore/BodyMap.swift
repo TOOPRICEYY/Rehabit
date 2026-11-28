@@ -37,6 +37,9 @@ public enum HeatLevel: Equatable, Sendable {
     case empty
     /// Loaded this week with nothing in the four weeks before: no ratio.
     case new
+    /// Loaded this week, with too short a record to say what its usual week
+    /// is. Not the same as `new`, which says the four weeks before were empty.
+    case unknown
     /// This week: 0 (just above nothing) to 1 (the most-loaded tissue).
     /// Versus usual: -1 (half a usual week or less) through 0 (usual) to 1 (double or more).
     case value(Double)
@@ -47,7 +50,8 @@ public enum HeatLevel: Equatable, Sendable {
         case .thisWeek:
             self = .value(maxWeek > 0 ? min(1, week.week / maxWeek) : 1)
         case .versusUsual:
-            guard let ratio = week.ratio else { self = .new; return }
+            guard let usual = week.usualWeek else { self = .unknown; return }
+            guard usual > 0, let ratio = week.ratio else { self = .new; return }
             self = .value(HeatLevel.position(ofRatio: ratio))
         }
     }

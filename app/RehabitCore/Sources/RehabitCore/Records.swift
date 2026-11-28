@@ -45,7 +45,8 @@ extension AppModel {
     public var bodyweightHistory: [(day: Day, kg: Double)] {
         if let massSeries { return massSeries }
         var typed: [Day: Double] = [:], measured: [Day: [Double]] = [:]
-        for m in dailyMetrics(MetricName.bodyMass) where m.value > 0 && m.value.isFinite {
+        // A reading no body weighs (a scale's error, a unit mixed up) is not used, as none can be typed.
+        for m in dailyMetrics(MetricName.bodyMass) where m.value > 0 && m.value < 500 {
             if m.source == MetricName.manualSource { typed[m.day] = m.value } else { measured[m.day, default: []].append(m.value) }
         }
         var byDay = measured.mapValues { $0.reduce(0, +) / Double($0.count) }

@@ -66,7 +66,8 @@ def _bodyweight_by_day(raw: dict) -> list[tuple[str, float]]:
     typed: dict[str, float] = {}
     measured: dict[str, list[float]] = {}
     for m in raw.get("dailyMetrics", []):
-        if m.get("metric") != "body_mass_kg" or not isinstance(m.get("value"), (int, float)) or m["value"] <= 0:
+        # A weight is a weight between a small child's and half a tonne, as on the phone.
+        if m.get("metric") != "body_mass_kg" or _number(m.get("value"), 1e-9, 499.999) is None:
             continue
         if m.get("source") == "manual":
             typed[m["day"]] = float(m["value"])
@@ -107,15 +108,37 @@ def import_id(source: str, source_id: str) -> str:
     return f"{source}:{value:x}"
 
 
-def _held_elsewhere(con: sqlite3.Connection) -> tuple[set[str], set[tuple[str, str]]]:
-    """Sessions the database holds from a log's own import: Garmin's by the id
-    the phone would give them, Hevy's by day and title (the two sides build a
-    Hevy id from different text)."""
+def _hevy_key(day: str | None, title: str | None) -> tuple[str | None, str]:
+    """A Hevy session as both sides can name it: its day and title. An empty
+    title is "Workout" on the phone and "" in the CSV; they are the same."""
+    return day, (title or "").strip().lower() or "workout"
+
+
+def _held_elsewhere(con: sqlite3.Connection, workouts: list[dict]) -> set[str]:
+    """The phone's workouts the database already holds from a log's own import.
+    Garmin's are known by the id the phone would give them. Hevy's by day and
+    title (the two sides build a Hevy id from different text), and only as many
+    as the CSV holds: of two sessions of one title on one day, where the CSV has
+    one, the phone's earlier one is taken to be it and the later one is kept."""
     garmin = {import_id("garmin", r[0]) for r in con.execute(
         "SELECT source_id FROM session WHERE source = 'garmin_bridge'")}
-    hevy = {(r[0], (r[1] or "").strip().lower()) for r in con.execute(
-        "SELECT day, title FROM session WHERE source = 'hevy_csv'")}
-    return garmin, hevy
+    held = {w["id"] for w in workouts if w["id"] in garmin}
+    hevy: dict[tuple, int] = {}
+    for r in con.execute("SELECT day, title FROM session WHERE source = 'hevy_csv'"):
+        hevy[_hevy_key(r[0], r[1])] = hevy.get(_hevy_key(r[0], r[1]), 0) + 1
+    copies = sorted((w for w in workouts if w["id"].startswith("hevy:")), key=lambda w: (str(w.get("start")), w["id"]))
+    for w in copies:
+        key = _hevy_key(w.get("startDay"), w.get("title"))
+        if hevy.get(key, 0) > 0:
+            hevy[key] -= 1
+            held.add(w["id"])
+    return held
+
+
+# Daily values that are a measurement only above zero: a count of nothing is a
+# phone left at home or a watch not worn.
+_POSITIVE = {"steps": 200_000, "step_hr_weight": 100, "resting_hr": 260, "hrv_ms": 1000, "hrv_sdnn_ms": 1000,
+             "sleep_minutes": 1440, "body_mass_kg": 499.999}
 
 
 def import_export(con: sqlite3.Connection, path: str | Path, profile: Profile) -> dict:
@@ -124,13 +147,19 @@ def import_export(con: sqlite3.Connection, path: str | Path, profile: Profile) -
         raise ValueError("this export was written by a newer version of the app")
     for table in ("set_entry", "session", "pain_check"):
         con.execute(f"DELETE FROM {table} WHERE source = ?", (SOURCE,))
-    con.execute("DELETE FROM daily_metric WHERE source IN (SELECT DISTINCT source FROM app_metric_source)")
+    # The phone's own daily values are taken out and read again. They are the
+    # rows with no unit: a log's own import (Garmin's daily file) writes one,
+    # and its rows are that import's, though the phone files the same watch's
+    # values under the same source name.
+    con.execute("DELETE FROM daily_metric WHERE unit IS NULL"
+                " AND source IN (SELECT DISTINCT source FROM app_metric_source)")
     con.execute("DELETE FROM app_metric_source")
-    con.execute("DELETE FROM daily_metric WHERE EXISTS (SELECT 1 FROM app_metric_row r WHERE r.day = daily_metric.day"
+    con.execute("DELETE FROM daily_metric WHERE unit IS NULL"
+                " AND EXISTS (SELECT 1 FROM app_metric_row r WHERE r.day = daily_metric.day"
                 " AND r.metric = daily_metric.metric AND r.source = daily_metric.source)")
     con.execute("DELETE FROM app_metric_row")
     con.execute("DELETE FROM injury WHERE id LIKE 'app:%'")
-    held_garmin, held_hevy = _held_elsewhere(con)
+    held = _held_elsewhere(con, [w for w in raw.get("workouts", []) if isinstance(w.get("id"), str)])
 
     # The phone's own body weight, or none. The service profile's weight is for
     # logs that carry none of their own; the phone's record says what it knows.
@@ -140,8 +169,7 @@ def import_export(con: sqlite3.Connection, path: str | Path, profile: Profile) -
               "injuries": 0, "pain_checks": 0, "daily_metrics": 0}
     kept: set[str] = set()
     for w in raw.get("workouts", []):
-        if w["id"] in held_garmin or (w["id"].startswith("hevy:") and
-                                      (w.get("startDay"), (w.get("title") or "").strip().lower()) in held_hevy):
+        if w["id"] in held:
             counts["skipped_sessions"] += 1
             continue
         if not w.get("end"):          # still being logged on the phone
@@ -224,12 +252,26 @@ def import_export(con: sqlite3.Connection, path: str | Path, profile: Profile) -
         if value is None or not all(isinstance(m.get(k), str) and m.get(k) for k in ("day", "metric", "source")):
             counts["unreadable_metrics"] = counts.get("unreadable_metrics", 0) + 1
             continue
+        most = _POSITIVE.get(m["metric"])
+        if most is not None and not 0 < value <= most:
+            counts["unreadable_metrics"] = counts.get("unreadable_metrics", 0) + 1
+            continue
         # Values the phone read from a watch keep the watch's own source name,
-        # so the same night from two routes is one row, not two.
-        con.execute("INSERT OR REPLACE INTO daily_metric(day, metric, value, unit, source)"
-                    " VALUES (?,?,?,?,?)", (m["day"], m["metric"], value, None, m["source"]))
-        con.execute("INSERT OR IGNORE INTO app_metric_row(day, metric, source) VALUES (?,?,?)",
-                    (m["day"], m["metric"], m["source"]))
+        # so the same night from two routes is one row, not two. Where a log's
+        # own import already holds that row it stays that import's: taken over,
+        # it would be removed at the next build if the phone no longer sent the
+        # day. A step count only grows through a day, so the larger is kept.
+        theirs = con.execute("SELECT value FROM daily_metric WHERE day = ? AND metric = ? AND source = ?"
+                             " AND unit IS NOT NULL", (m["day"], m["metric"], m["source"])).fetchone()
+        if theirs is not None:
+            if m["metric"] == "steps" and value > theirs[0]:
+                con.execute("UPDATE daily_metric SET value = ? WHERE day = ? AND metric = ? AND source = ?",
+                            (value, m["day"], m["metric"], m["source"]))
+        else:
+            con.execute("INSERT OR REPLACE INTO daily_metric(day, metric, value, unit, source)"
+                        " VALUES (?,?,?,?,?)", (m["day"], m["metric"], value, None, m["source"]))
+            con.execute("INSERT OR IGNORE INTO app_metric_row(day, metric, source) VALUES (?,?,?)",
+                        (m["day"], m["metric"], m["source"]))
         counts["daily_metrics"] += 1
     con.commit()
     return counts
