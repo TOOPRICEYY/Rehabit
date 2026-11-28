@@ -590,7 +590,7 @@ public final class Store {
         try write(other.dailyMetrics.filter { $0.metric == MetricName.steps }, sql: """
             INSERT INTO daily_metric(day, metric, value, source, updated) VALUES (?,?,?,?,?)
             ON CONFLICT(day, metric, source) DO UPDATE SET value = MAX(value, excluded.value),
-              updated = MAX(COALESCE(updated, 0), COALESCE(excluded.updated, 0))
+              updated = NULLIF(MAX(COALESCE(updated, 0), COALESCE(excluded.updated, 0)), 0)
             """)
         try write(other.dailyMetrics.filter { $0.metric != MetricName.steps }, sql: """
             INSERT INTO daily_metric(day, metric, value, source, updated) VALUES (?,?,?,?,?)

@@ -141,6 +141,8 @@ extension AppModel {
     /// largest share. Nil for a session with sets.
     public func activityLoad(for workout: Workout) -> (pattern: String?, effectiveReps: Double, tissue: Tissue?)? {
         guard let item = ledgerActivity(workout) else { return nil }
+        // The lesser of two records of one session adds nothing while both are held.
+        if activityOverlaps.contains(where: { $0.other.id == workout.id }) { return (ledger.activityPattern(item), 0, nil) }
         let heart = heartRates
         guard let set = ledger.activitySets([item], restingHR: heart.resting, maxHR: heart.max).first else {
             return (ledger.activityPattern(item), 0, nil)

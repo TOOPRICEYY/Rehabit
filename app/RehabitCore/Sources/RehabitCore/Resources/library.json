@@ -2638,6 +2638,10 @@
    ""
   ],
   [
+   "\\bpickle",
+   "pickleball"
+  ],
+  [
    "\\bwalk",
    ""
   ],
@@ -2652,10 +2656,6 @@
   [
    "\\bhik(e|ing)\\b|mountaineer|snowshoe|rucking",
    "hiking"
-  ],
-  [
-   "\\bpickle",
-   "pickleball"
   ],
   [
    "tennis|padel|squash|badminton|racquet|basketball|soccer|football|volleyball|rugby|field hockey|lacrosse|ultimate|handball",
