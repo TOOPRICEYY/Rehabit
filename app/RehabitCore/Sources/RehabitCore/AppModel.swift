@@ -9,11 +9,19 @@ public struct TissueWeek: Identifiable, Equatable, Sendable {
     public let side: Side
     /// Dose in the last 7 days, in effective reps.
     public let week: Double
-    /// Mean weekly dose over the 28 days before that.
-    public let usualWeek: Double
+    /// Mean weekly dose over the 28 days before that. Nil when there is not yet
+    /// a week of history to work it out from: unknown, which is not the same as
+    /// a usual week of nothing (0).
+    public let usualWeek: Double?
     public var id: String { tissue.id + "|" + side.rawValue }
-    /// Nil when there was no load in the earlier four weeks to compare with.
-    public var ratio: Double? { usualWeek > 0 ? week / usualWeek : nil }
+    /// Nil when there was no load in the earlier four weeks to compare with, or no history yet.
+    public var ratio: Double? { usualWeek.flatMap { $0 > 0 ? week / $0 : nil } }
+    /// Loaded this week after four known weeks of nothing.
+    public var isNew: Bool { usualWeek == 0 && week > 0 }
+
+    public init(tissue: Tissue, side: Side, week: Double, usualWeek: Double?) {
+        self.tissue = tissue; self.side = side; self.week = week; self.usualWeek = usualWeek
+    }
 }
 
 /// Everything the screens do, with no screen code in it, so it can be tested
@@ -84,6 +92,10 @@ public final class AppModel {
     private var nameIndex: [String: [WorkoutSet]]?
     /// Body weight by day, oldest first, one value a day. Built when first needed.
     private var massSeries: [(day: Day, kg: Double)]?
+    /// Each tissue's own weekly limits (Today.swift), for one day and one state
+    /// of the stored records. They rest on weeks at least a fortnight old, so
+    /// a set typed now does not change them.
+    private var weekLimitCache: (revision: Int, day: Day, limits: [String: (low: Double, high: Double)])?
 
     /// How long each kind of question stays on the list before it counts as missed.
     /// "Right after the session" answered the next day would be a different reading.
@@ -347,15 +359,16 @@ public final class AppModel {
 
     /// The trusted maximum heart rate: the highest any session recorded, once enough have.
     private var trustedMaxHR: Double? {
-        ledger.observedMaxHR(workouts.compactMap { $0.activity?.maxHeartRate })
+        ledger.observedMaxHR(workouts.compactMap { ActivitySummary.heartRate($0.activity?.maxHeartRate) })
     }
 
     private func ledgerActivity(_ workout: Workout) -> LedgerActivity? {
         guard let activity = workout.activity else { return nil }
         // A kind the person chose wins over the watch's type and name; "none" adds nothing.
         return LedgerActivity(day: workout.startDay, type: activity.type, name: workout.title,
-                              minutes: workout.minutes, averageHR: activity.averageHeartRate,
-                              countsAs: activity.countsAs, steps: activity.steps)
+                              minutes: workout.minutes, averageHR: ActivitySummary.heartRate(activity.averageHeartRate),
+                              countsAs: activity.countsAs,
+                              steps: activity.steps.flatMap { $0 <= ActivitySummary.mostSteps ? $0 : nil })
     }
 
     /// `ActivitySummary.countsAs` for a session the person says adds no load.
@@ -392,9 +405,19 @@ public final class AppModel {
         return workouts.filter { $0.activity?.type == type && $0.title == workout.title }.count
     }
 
-    /// Sessions with no sets (a run, a ride) as load, once each.
+    /// Sessions with no sets (a run, a ride) as load, once each: of two
+    /// records of one session (`activityOverlaps`) only the better counts.
     private func activityHistory() -> [LedgerSet] {
-        ledger.activitySets(workouts.compactMap(ledgerActivity), restingHR: restingHeartRates(), maxHR: trustedMaxHR)
+        let twice = Set(activityOverlaps.map(\.other.id))
+        return ledger.activitySets(workouts.filter { !twice.contains($0.id) }.compactMap(ledgerActivity),
+                                   restingHR: restingHeartRates(), maxHR: trustedMaxHR)
+    }
+
+    /// The activity a session with no sets counts as, or nil when it adds no load.
+    func countedPattern(_ workout: Workout) -> String? {
+        guard let item = ledgerActivity(workout), let pattern = ledger.activityPattern(item),
+              library.activityRates[pattern] != nil else { return nil }
+        return pattern
     }
 
     /// What a run, ride or other session with no sets adds to load: the
@@ -441,6 +464,9 @@ public final class AppModel {
         if removingUnfinished { for set in unfinishedSets { removeSet(id: set.id) } }
         // Rows added and never filled in were not done: they are not kept.
         for set in activeSets where set.isBlank { removeSet(id: set.id) }
+        // Nor is a row a routine laid out that was never touched or ticked: it
+        // holds last time's numbers, and keeping it would log work not done.
+        for set in activeSets where set.planned == true && !set.isDone { removeSet(id: set.id) }
         pruneSupersets()
         for var set in activeSets where set.planned != nil { set.planned = nil; update(set) }
         guard var workout = active else { return [] }
@@ -472,7 +498,9 @@ public final class AppModel {
         workout.title = name.isEmpty ? "Workout" : name
         if let end = workout.end, end < workout.start { workout.end = workout.start }
         if workout.end == nil { workout.end = old.end ?? workout.start }   // a finished workout stays finished
-        workout.startDay = Day(workout.start, in: zone)
+        // The day is the date it was logged on where it was logged. It moves only
+        // with the start: notes edited after a flight must not move the session.
+        workout.startDay = workout.start == old.start ? old.startDay : Day(workout.start, in: zone)
         guard workout != old else { return }
         workout.updatedAt = now()
         attempt {
@@ -505,7 +533,10 @@ public final class AppModel {
     /// workout with anything logged in it can be restored for 30 days.
     public func deleteWorkout(_ workout: Workout) {
         // Sets laid out from a routine and never touched are last time's numbers, not something logged.
-        let worthKeeping = allSets.contains { $0.workoutID == workout.id && !$0.isBlank && $0.planned != true }
+        // A recorded or hand-logged activity has no sets and is something logged all the same:
+        // its tombstone stops the watch's copy coming back, so the trash is the only way back.
+        let worthKeeping = workout.activity != nil
+            || allSets.contains { $0.workoutID == workout.id && !$0.isBlank && $0.planned != true }
         if workout.id == active?.id { holdRun = nil; lastMarkedDone = nil; restAdjust = nil; restSkippedFor = nil }
         attempt {
             try store.deleteWorkout(id: workout.id, at: now(), keeping: worthKeeping)
@@ -631,36 +662,86 @@ public final class AppModel {
         return (end, ledger.tissueDays(sets, through: end).filter { end.days(since: $0.day) < days && $0.day <= end })
     }
 
-    /// The first day anything was logged or counted: a set, or steps.
-    var firstRecordedDay: Day? {
-        let firstSet = allSets.map(\.workoutDay).min()
-        let firstSteps = dailyMetrics(MetricName.steps).filter { $0.value > 0 }.map(\.day).min()
-        return [firstSet, firstSteps].compactMap { $0 }.min()
+    /// Daily tissue load, walking and activities included, over a long stretch.
+    func fullTissueDays(from: Day, through end: Day) -> [TissueDay] {
+        let sets = (ledgerHistory().map(\.set) + walkingHistory() + activityHistory()).filter { $0.day >= from && $0.day <= end }
+        return ledger.tissueDays(sets, through: end).filter { $0.day <= end }
     }
 
-    /// How many of the 28 days before a week (ending `end`) have any history
-    /// behind them. The usual week is the load of those days as a weekly rate,
-    /// so three weeks of history are not read as four with one of them empty.
-    func priorDays(before end: Day) -> Int {
-        guard let first = firstRecordedDay else { return 0 }
-        return min(28, max(0, end.adding(-7).days(since: first) + 1))
+    func cachedWeekLimits() -> [String: (low: Double, high: Double)] {
+        let day = Day(now(), in: zone)
+        if let held = weekLimitCache, held.revision == revision, held.day == day { return held.limits }
+        let limits = ownWeekLimits()
+        weekLimitCache = (revision, day, limits)
+        return limits
+    }
+
+    /// The first day anything was logged or counted: a set, or steps.
+    var firstRecordedDay: Day? {
+        [firstTrainingDay, firstStepDay].compactMap { $0 }.min()
+    }
+
+    /// The first day with a set or a recorded activity.
+    private var firstTrainingDay: Day? {
+        [allSets.map(\.workoutDay).min(), workouts.filter { $0.activity != nil }.map(\.startDay).min()].compactMap { $0 }.min()
+    }
+
+    var firstStepReading: Day? { firstStepDay }
+
+    private var firstStepDay: Day? {
+        dailyMetrics(MetricName.steps).filter { $0.value > 0 }.map(\.day).min()
+    }
+
+    /// How many of the 28 days before a week (ending `end`) have a record
+    /// behind them, for training and for steps apart: the two often start
+    /// months apart.
+    func priorDays(before end: Day) -> (training: Int, walking: Int) {
+        func days(_ first: Day?) -> Int { first.map { min(28, max(0, end.adding(-7).days(since: $0) + 1)) } ?? 0 }
+        return (days(firstTrainingDay), days(firstStepDay))
+    }
+
+    /// The usual week of each tissue and side in a window: the load of the 28
+    /// days before its last 7 as a weekly rate. Training is spread over the
+    /// days there is a training record for, so three weeks of history are not
+    /// read as four with one of them empty. Walking is spread over all 28: the
+    /// ledger fills the days before the first step reading at the median, so
+    /// they are always there. A part with under a week of record behind it is
+    /// unknown, and so is the usual week of a tissue that part loads.
+    private func usualWeeks(_ window: (end: Day, sets: [LedgerSet], days: [TissueDay])) -> (week: [String: Double], usual: [String: Double?]) {
+        var week: [String: Double] = [:], prior: [String: Double] = [:], walkWeek: [String: Double] = [:], walkPrior: [String: Double] = [:]
+        for d in window.days where d.dose > 0 {
+            let key = d.tissue + "|" + d.side.rawValue
+            if window.end.days(since: d.day) < 7 { week[key, default: 0] += d.dose } else { prior[key, default: 0] += d.dose }
+        }
+        let walking = window.sets.filter { $0.pattern == Ledger.walkingPattern }
+        for d in ledger.tissueDays(walking, through: window.end) where d.dose > 0 && d.day <= window.end && window.end.days(since: d.day) < 35 {
+            let key = d.tissue + "|" + d.side.rawValue
+            if window.end.days(since: d.day) < 7 { walkWeek[key, default: 0] += d.dose } else { walkPrior[key, default: 0] += d.dose }
+        }
+        let days = priorDays(before: window.end)
+        var usual: [String: Double?] = [:]
+        for key in Set(week.keys).union(prior.keys) {
+            let trainedWeek = max(0, (week[key] ?? 0) - (walkWeek[key] ?? 0)), trainedPrior = max(0, (prior[key] ?? 0) - (walkPrior[key] ?? 0))
+            var sum: Double? = 0
+            if trainedWeek > 1e-9 || trainedPrior > 1e-9 {
+                sum = days.training >= 7 ? trainedPrior * 7 / Double(days.training) : nil
+            }
+            if (walkWeek[key] ?? 0) > 0 || (walkPrior[key] ?? 0) > 0 {
+                sum = days.walking >= 7 ? sum.map { $0 + (walkPrior[key] ?? 0) / 4 } : nil
+            }
+            usual[key] = sum
+        }
+        return (week, usual)
     }
 
     /// Each loaded tissue and side for the week ending `weeksAgo` weeks before
     /// today, against its own four weeks before that.
     public func tissueWeeks(weeksAgo: Int) -> [TissueWeek] {
-        let window = loadWindow(weeksAgo: weeksAgo)
-        var week: [String: Double] = [:], prior: [String: Double] = [:], sides: [String: (String, Side)] = [:]
-        for d in window.days where d.dose > 0 {
-            let key = d.tissue + "|" + d.side.rawValue
-            sides[key] = (d.tissue, d.side)
-            if window.end.days(since: d.day) < 7 { week[key, default: 0] += d.dose } else { prior[key, default: 0] += d.dose }
-        }
-        let days = priorDays(before: window.end)
-        return sides.compactMap { key, value in
-            guard let tissue = library.tissue(value.0) else { return nil }
-            return TissueWeek(tissue: tissue, side: value.1, week: week[key] ?? 0,
-                              usualWeek: days >= 7 ? (prior[key] ?? 0) * 7 / Double(days) : 0)
+        let loads = usualWeeks(loadWindow(weeksAgo: weeksAgo))
+        return loads.usual.compactMap { key, usual -> TissueWeek? in
+            let parts = key.split(separator: "|", maxSplits: 1).map(String.init)
+            guard parts.count == 2, let tissue = library.tissue(parts[0]), let side = Side(rawValue: parts[1]) else { return nil }
+            return TissueWeek(tissue: tissue, side: side, week: loads.week[key] ?? 0, usualWeek: usual)
         }.sorted { ($0.tissue.region, $0.tissue.name, $0.side.rawValue) < ($1.tissue.region, $1.tissue.name, $1.side.rawValue) }
     }
 
@@ -684,8 +765,9 @@ public final class AppModel {
         let contributions = byExercise.filter { $0.value > 0 }
             .map { TissueDetail.Contribution(exercise: $0.key, dose: $0.value) }
             .sorted { ($0.dose, $1.exercise) > ($1.dose, $0.exercise) }
+        let usual = usualWeeks(window).usual[tissue + "|" + side.rawValue]
         return TissueDetail(tissue: tissue, side: side, weekEnding: window.end, weekly: weekly, contributions: contributions,
-                            priorDays: priorDays(before: window.end))
+                            usualWeek: usual ?? (weekly.contains { $0 > 0 } ? nil : 0))
     }
 
     /// The sides of each tissue with an active injury.
@@ -709,7 +791,7 @@ public final class AppModel {
         do {
             guard try await source.requestAccess() else { return nil }
             let metrics = try await source.dailyMetrics(from: today.adding(-days), through: today)
-            try store.save(metrics)
+            try store.save(metrics, at: now())
             history = nil; massSeries = nil
             revision += 1
             return metrics.filter { $0.value.isFinite }.count
@@ -726,7 +808,7 @@ public final class AppModel {
     public func saveDailyMetrics(_ metrics: [DailyMetric]) {
         let usable = metrics.filter { $0.value.isFinite }
         guard !usable.isEmpty else { return }
-        attempt { try store.save(usable) }
+        attempt { try store.save(usable, at: now()) }
         history = nil; massSeries = nil
         revision += 1
     }
@@ -778,7 +860,7 @@ public final class AppModel {
             return
         }
         let day = day ?? Day(now(), in: zone)
-        attempt { try store.save([DailyMetric(day: day, metric: MetricName.bodyMass, value: kg, source: MetricName.manualSource)]) }
+        attempt { try store.save([DailyMetric(day: day, metric: MetricName.bodyMass, value: kg, source: MetricName.manualSource)], at: now()) }
         massSeries = nil; history = nil
         if let latest = bodyweightHistory.last, latest.day <= day || profile.bodyweightKg == nil {
             profile.bodyweightKg = latest.kg

@@ -106,11 +106,21 @@ public struct ActivitySummary: Codable, Equatable, Sendable {
     public init(type: String, distanceMeters: Double? = nil, averageHeartRate: Double? = nil, maxHeartRate: Double? = nil,
                 calories: Double? = nil, elevationGainMeters: Double? = nil, steps: Double? = nil) {
         self.type = type
-        func positive(_ v: Double?) -> Double? { v.flatMap { $0 > 0 && $0.isFinite ? $0 : nil } }
-        self.distanceMeters = positive(distanceMeters); self.averageHeartRate = positive(averageHeartRate)
-        self.maxHeartRate = positive(maxHeartRate); self.calories = positive(calories)
-        self.elevationGainMeters = positive(elevationGainMeters); self.steps = positive(steps)
+        func positive(_ v: Double?, most: Double = .infinity) -> Double? { v.flatMap { $0 > 0 && $0.isFinite && $0 <= most ? $0 : nil } }
+        self.distanceMeters = positive(distanceMeters, most: 1_000_000)
+        self.averageHeartRate = ActivitySummary.heartRate(averageHeartRate)
+        self.maxHeartRate = ActivitySummary.heartRate(maxHeartRate); self.calories = positive(calories)
+        self.elevationGainMeters = positive(elevationGainMeters); self.steps = positive(steps, most: ActivitySummary.mostSteps)
     }
+
+    /// A heart rate a person can have, else nil. A sensor spike of 280 kept as
+    /// the highest ever recorded would lower the intensity of every session
+    /// after it. The service's importer applies the same range.
+    public static func heartRate(_ value: Double?) -> Double? {
+        value.flatMap { $0.isFinite && $0 >= 20 && $0 <= 260 ? $0 : nil }
+    }
+    /// More steps than this in one session is a fault in the file, as the service has it.
+    public static let mostSteps = 200_000.0
 
     /// "running" → "Running", "lap_swimming" → "Lap swimming", "e_bike_fitness" → "E bike fitness".
     public var name: String {
@@ -448,8 +458,16 @@ public struct DailyMetric: Codable, Equatable, Sendable {
     public var metric: String
     public var value: Double
     public var source: String
-    public init(day: Day, metric: String, value: Double, source: String) {
-        self.day = day; self.metric = metric; self.value = value; self.source = source
+    /// When the value last changed on the device that holds it. Nil for a
+    /// reading stored before this was kept. Two devices settle a difference by
+    /// it, so a value that was corrected is not put back by an older copy.
+    public var updatedAt: Date?
+    public init(day: Day, metric: String, value: Double, source: String, updatedAt: Date? = nil) {
+        self.day = day; self.metric = metric; self.value = value; self.source = source; self.updatedAt = updatedAt
+    }
+    /// The same reading says the same thing; when it was stored is bookkeeping.
+    public static func == (a: DailyMetric, b: DailyMetric) -> Bool {
+        a.day == b.day && a.metric == b.metric && a.value == b.value && a.source == b.source
     }
 }
 

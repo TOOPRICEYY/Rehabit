@@ -130,8 +130,16 @@ CREATE TABLE IF NOT EXISTS pain_check (
 );
 CREATE INDEX IF NOT EXISTS pain_check_day ON pain_check(day);
 
--- Which daily_metric sources last arrived through the app's export, so a new
--- export replaces them and leaves directly imported sources alone.
+-- Which daily_metric rows last arrived through the app's export, so a new
+-- export replaces exactly those and leaves directly imported rows alone, also
+-- rows of the same source name (the phone files what it read from Garmin under
+-- "garmin", as the direct Garmin import does).
+CREATE TABLE IF NOT EXISTS app_metric_row (
+  day TEXT NOT NULL, metric TEXT NOT NULL, source TEXT NOT NULL,
+  PRIMARY KEY (day, metric, source)
+);
+-- Before app_metric_row: whole sources. Read once more to clear what an older
+-- build left, then empty.
 CREATE TABLE IF NOT EXISTS app_metric_source (source TEXT PRIMARY KEY);
 
 -- Derived tables. Rebuilt from scratch by `rehabit compute`; never edited by hand.
@@ -155,7 +163,7 @@ CREATE TABLE IF NOT EXISTS flag (
   kind TEXT NOT NULL,
   scope_type TEXT NOT NULL,      -- tissue | exercise | activity
   scope TEXT NOT NULL,
-  exercise_id TEXT,              -- set for exercise-scoped flags
+  exercise_id TEXT,              -- the exercise of an exercise flag, the activity of an activity_jump
   side TEXT,
   value REAL,
   threshold REAL,

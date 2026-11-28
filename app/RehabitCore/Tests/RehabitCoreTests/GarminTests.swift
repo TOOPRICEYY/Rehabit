@@ -103,6 +103,28 @@ final class GarminTests: XCTestCase {
         XCTAssertTrue(summaries[2].hasSuffix("startDate=2026-10-27&endDate=2026-10-30"))
     }
 
+    /// A run recorded in Los Angeles at 21:30 and read by a phone set to Detroit
+    /// time: it began at 05:30 universal time the next day, and belongs to the
+    /// date on the watch's clock. Reading the local clock time in the phone's
+    /// zone put it three hours early.
+    func testAnActivityRecordedInAnotherZoneKeepsItsMomentAndItsDay() async throws {
+        let fake = FakeGarmin(expires: clock.timeIntervalSince1970 + 86_400)
+        fake.answers = [("activitylist-service", """
+            [{"activityId":77,"activityName":"Evening Run","activityType":{"typeKey":"running"},
+              "startTimeLocal":"2026-11-09 21:30:00","startTimeGMT":"2026-11-10 05:30:00","duration":1800},
+             {"activityId":78,"activityType":{"typeKey":"running"},"startTimeLocal":"2026-11-10 08:00:00","duration":1800}]
+            """)]
+        let found = try await client(fake).workouts(from: Day("2026-11-01")!, through: Day("2026-11-16")!, zone: zone, unit: .lb)
+        XCTAssertEqual(found.count, 2)
+        XCTAssertEqual(found[0].start, ISO8601DateFormatter().date(from: "2026-11-10T05:30:00Z"))
+        XCTAssertEqual(found[0].day, Day("2026-11-09"))
+        // With no universal time given, the local clock time is read in the phone's zone as before.
+        XCTAssertEqual(Day(found[1].start, in: zone), Day("2026-11-10"))
+        let m = AppModel(store: try Store(path: ":memory:"), zone: zone, now: { self.clock })
+        m.importWorkouts(found, source: GarminSource.sourceName, inferSide: false)
+        XCTAssertEqual(m.workouts.first { $0.title == "Evening Run" }?.startDay, Day("2026-11-09"))
+    }
+
     func testStrengthTotalsBecomeSetsAndImportOnce() async throws {
         let fake = FakeGarmin(expires: clock.timeIntervalSince1970 + 86_400)
         fake.answers = [("activitylist-service", """
