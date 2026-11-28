@@ -190,12 +190,20 @@ def activity_doses(con: sqlite3.Connection, settings: Settings = Settings()) -> 
         else:
             pattern = library.match_activity(r["activity_type"], r["title"])
         day = _d(r["day"])
-        intensity = activity_intensity(r["avg_hr"], usual_resting_hr(resting, day), top, settings)
+        rest = usual_resting_hr(resting, day)
+        intensity = activity_intensity(r["avg_hr"], rest, top, settings)
         reps = activity_reps(pattern, r["minutes"], intensity, settings, r["steps"])
         if reps > 0:
+            # How it was counted, so one session is only compared with another
+            # counted the same way: from steps or from minutes, and with a heart
+            # rate or without (`plain_reps` is the count with none).
             out.append({"row": {"exercise_id": pattern, "side": "both", "set_count": 1},
                         "day": day, "reference_kg": None, "ratio": 1.0, "intensity": intensity,
-                        "effective_reps": reps, "dose": reps})
+                        "effective_reps": reps, "dose": reps,
+                        "basis": "steps" if library.PER_STEP.get(pattern or "") and _positive(r["steps"]) else "minutes",
+                        "rated": all(_positive(v) for v in (r["avg_hr"], rest, top))
+                                 and top - rest >= settings.activity_min_hr_range,
+                        "plain_reps": activity_reps(pattern, r["minutes"], 1.0, settings, r["steps"])})
     return out
 
 

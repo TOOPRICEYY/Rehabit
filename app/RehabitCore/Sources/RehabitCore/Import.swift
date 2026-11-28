@@ -12,11 +12,14 @@ public struct ImportedWorkout: Equatable, Sendable {
     public var sets: [ImportedSet]
     /// A session that was not strength training, with its totals and no sets.
     public var activity: ActivitySummary?
+    /// The date it was done on where it was done, when the source says. Nil:
+    /// the date of `start` on this phone's clock.
+    public var day: Day?
 
     public init(sourceID: String, title: String, start: Date, end: Date?, notes: String = "",
-                sets: [ImportedSet] = [], activity: ActivitySummary? = nil) {
+                sets: [ImportedSet] = [], activity: ActivitySummary? = nil, day: Day? = nil) {
         self.sourceID = sourceID; self.title = title; self.start = start; self.end = end
-        self.notes = notes; self.sets = sets; self.activity = activity
+        self.notes = notes; self.sets = sets; self.activity = activity; self.day = day
     }
 }
 
@@ -325,6 +328,7 @@ extension AppModel {
                 var workout = Workout(id: id, title: item.title, start: item.start, end: item.end ?? item.start,
                                       zone: importZone, notes: item.notes)
                 if let end = workout.end, end < workout.start { workout.end = workout.start }
+                if let day = item.day { workout.startDay = day }
                 workout.activity = item.activity
                 workout.activity?.sourceTitle = item.title
                 var sets: [WorkoutSet] = [], inferred = 0

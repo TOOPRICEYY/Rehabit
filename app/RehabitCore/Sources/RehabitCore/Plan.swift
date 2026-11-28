@@ -116,8 +116,13 @@ public struct InjuryPlan: Codable, Equatable, Sendable {
     /// Who set the plan, as the person wrote it: "Dana, physio".
     public var setBy: String
     public var nextVisit: Day?
+    /// The routine that is this injury's rehab session, if one was chosen.
+    public var routineID: String?
+    /// How many times a week that session is to be done, as agreed: 1 to 14.
+    public var frequencyPerWeek: Int?
 
-    public init(rule: PainRule? = nil, milestones: [Milestone] = [], setBy: String = "", nextVisit: Day? = nil) {
+    public init(rule: PainRule? = nil, milestones: [Milestone] = [], setBy: String = "", nextVisit: Day? = nil,
+                routineID: String? = nil, frequencyPerWeek: Int? = nil) {
         self.rule = rule.flatMap { $0.isEmpty ? nil : $0 }
         // Each milestone is told from the others by its id: one repeated gets
         // the same new id every time it is read.
@@ -131,9 +136,11 @@ public struct InjuryPlan: Codable, Equatable, Sendable {
         }
         self.milestones = unique
         self.setBy = setBy; self.nextVisit = nextVisit
+        self.routineID = routineID.flatMap { $0.isEmpty ? nil : $0 }
+        self.frequencyPerWeek = frequencyPerWeek.flatMap { (1...14).contains($0) ? $0 : nil }
     }
 
-    private enum CodingKeys: String, CodingKey { case rule, milestones, setBy, nextVisit }
+    private enum CodingKeys: String, CodingKey { case rule, milestones, setBy, nextVisit, routineID, frequencyPerWeek }
 
     /// Stands in for an entry that could not be read, so the reading moves past it.
     private struct Unreadable: Decodable {}
@@ -152,10 +159,14 @@ public struct InjuryPlan: Codable, Equatable, Sendable {
         }
         self.init(rule: try? c.decodeIfPresent(PainRule.self, forKey: .rule), milestones: milestones,
                   setBy: (try? c.decodeIfPresent(String.self, forKey: .setBy)) ?? "",
-                  nextVisit: try? c.decodeIfPresent(Day.self, forKey: .nextVisit))
+                  nextVisit: try? c.decodeIfPresent(Day.self, forKey: .nextVisit),
+                  routineID: try? c.decodeIfPresent(String.self, forKey: .routineID),
+                  frequencyPerWeek: try? c.decodeIfPresent(Int.self, forKey: .frequencyPerWeek))
     }
 
-    public var isEmpty: Bool { rule == nil && milestones.isEmpty && setBy.isEmpty && nextVisit == nil }
+    public var isEmpty: Bool {
+        rule == nil && milestones.isEmpty && setBy.isEmpty && nextVisit == nil && routineID == nil && frequencyPerWeek == nil
+    }
 }
 
 /// How a session sat against one limit. Unknown is its own answer: a limit
@@ -199,6 +210,32 @@ public struct MilestoneProgress: Identifiable, Equatable, Sendable {
     public let sentence: String
     public var id: String { milestone.id }
     public var isReached: Bool { reachedOn != nil }
+
+    /// Which of a milestone's numbers a bar shows.
+    public enum Measure: String, Sendable { case load, count }
+
+    /// The part of the milestone furthest from met, as numbers for a bar: the
+    /// load in the milestone's unit, or the reps (seconds for a hold). Nil for
+    /// a milestone with no number, or when its exercise has not been logged.
+    /// A pain limit is not a distance and is not in it.
+    public var measure: Measure? { numbers?.measure }
+    public var current: Double? { numbers?.current }
+    public var target: Double? { numbers?.target }
+    /// 0 to 1: how far the closest set is toward the number furthest from met. 1 once reached.
+    public var fraction: Double? {
+        if isReached { return 1 }
+        return numbers.map { min(1, max(0, $0.current / $0.target)) }
+    }
+
+    private var numbers: (measure: Measure, current: Double, target: Double)? {
+        var parts: [(measure: Measure, current: Double, target: Double)] = []
+        if let need = milestone.loadValue, need > 0 {
+            let have = set.flatMap { s in s.loadValue.map { $0 * s.loadUnit.kilograms / milestone.loadUnit.kilograms } }
+            if set != nil { parts.append((.load, have ?? 0, need)) }
+        }
+        if let need = milestone.count, need > 0, let set { parts.append((.count, set.count ?? 0, need)) }
+        return parts.min { $0.current / $0.target < $1.current / $1.target }
+    }
 }
 
 extension AppModel {

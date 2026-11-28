@@ -3,9 +3,10 @@
 The app stores one record per set with a movement pattern, which is this
 service's exercise id, so nothing has to be guessed here: side, kind and what
 the load means are as the person logged them. Workouts the app itself brought
-in from another log carry that log's prefix in their id ("hevy:", "garmin:");
-they are left out when this build already imports that log directly, so
-nothing is counted twice.
+in from another log carry that log's prefix in their id ("hevy:", "garmin:").
+One of those is left out when the database already holds the same session from
+that log's own import, so nothing is counted twice; one the direct import does
+not hold is kept, so nothing is lost either.
 """
 
 from __future__ import annotations
@@ -39,12 +40,16 @@ def _minutes(start: str | None, end: str | None) -> float | None:
     return max(0.0, (b - a).total_seconds() / 60)
 
 
-def _load_kg(s: dict, bodyweight_kg: float) -> float | None:
-    value, unit = s.get("loadValue"), s.get("loadUnit") or "lb"
+def _load_kg(s: dict, bodyweight_kg: float | None) -> float | None:
+    value, unit = _number(s.get("loadValue"), 0, 10_000), s.get("loadUnit") or "lb"
     kg = None if value is None else value * (LB_TO_KG if unit == "lb" else 1.0)
     pattern = s.get("pattern")
     share = library.EXERCISES[pattern][1] if pattern in library.EXERCISES else 0.0
     convention = s.get("convention")
+    if convention in ("bodyweight", "bodyweight_plus", "bodyweight_minus") and bodyweight_kg is None:
+        # No body weight on the phone: the load is unknown, as the phone has it.
+        # A guessed weight would make a +20 kg dip read as a jump from +10.
+        return None
     if convention == "bodyweight":
         return bodyweight_kg * share if share > 0 else None
     if convention == "bodyweight_plus":
@@ -79,9 +84,10 @@ def _number(value, low: float, high: float) -> float | None:
     return float(value) if low <= value <= high else None
 
 
-def _bodyweight_on(series: list[tuple[str, float]], day: str, fallback: float) -> float:
+def _bodyweight_on(series: list[tuple[str, float]], day: str, fallback: float | None) -> float | None:
     """The latest reading on or before the day; before the first, the first;
-    with none, the profile's weight. The phone applies the same rule."""
+    with none, the weight in the phone's profile, which may be unknown. The
+    phone applies the same rule."""
     if not series:
         return fallback
     found = series[0][1]
@@ -92,8 +98,27 @@ def _bodyweight_on(series: list[tuple[str, float]], day: str, fallback: float) -
     return found
 
 
-def import_export(con: sqlite3.Connection, path: str | Path, profile: Profile,
-                  skip_prefixes: tuple[str, ...] = ()) -> dict:
+def import_id(source: str, source_id: str) -> str:
+    """The id the phone gives a workout it brought in from another log
+    (`AppModel.importID`): the log's name and the FNV-1a hash of the log's own id."""
+    value = 0xcbf29ce484222325
+    for byte in source_id.encode():
+        value = ((value ^ byte) * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF
+    return f"{source}:{value:x}"
+
+
+def _held_elsewhere(con: sqlite3.Connection) -> tuple[set[str], set[tuple[str, str]]]:
+    """Sessions the database holds from a log's own import: Garmin's by the id
+    the phone would give them, Hevy's by day and title (the two sides build a
+    Hevy id from different text)."""
+    garmin = {import_id("garmin", r[0]) for r in con.execute(
+        "SELECT source_id FROM session WHERE source = 'garmin_bridge'")}
+    hevy = {(r[0], (r[1] or "").strip().lower()) for r in con.execute(
+        "SELECT day, title FROM session WHERE source = 'hevy_csv'")}
+    return garmin, hevy
+
+
+def import_export(con: sqlite3.Connection, path: str | Path, profile: Profile) -> dict:
     raw = json.loads(Path(path).read_text())
     if raw.get("schemaVersion", 1) > SUPPORTED_SCHEMA:
         raise ValueError("this export was written by a newer version of the app")
@@ -101,15 +126,22 @@ def import_export(con: sqlite3.Connection, path: str | Path, profile: Profile,
         con.execute(f"DELETE FROM {table} WHERE source = ?", (SOURCE,))
     con.execute("DELETE FROM daily_metric WHERE source IN (SELECT DISTINCT source FROM app_metric_source)")
     con.execute("DELETE FROM app_metric_source")
+    con.execute("DELETE FROM daily_metric WHERE EXISTS (SELECT 1 FROM app_metric_row r WHERE r.day = daily_metric.day"
+                " AND r.metric = daily_metric.metric AND r.source = daily_metric.source)")
+    con.execute("DELETE FROM app_metric_row")
     con.execute("DELETE FROM injury WHERE id LIKE 'app:%'")
+    held_garmin, held_hevy = _held_elsewhere(con)
 
-    bodyweight_kg = (raw.get("profile") or {}).get("bodyweightKg") or profile.bodyweight_kg
+    # The phone's own body weight, or none. The service profile's weight is for
+    # logs that carry none of their own; the phone's record says what it knows.
+    bodyweight_kg = _number((raw.get("profile") or {}).get("bodyweightKg"), 20, 500)
     weights = _bodyweight_by_day(raw)
     counts = {"sessions": 0, "sets": 0, "unmapped": 0, "skipped_sessions": 0, "in_progress": 0,
               "injuries": 0, "pain_checks": 0, "daily_metrics": 0}
     kept: set[str] = set()
     for w in raw.get("workouts", []):
-        if w["id"].startswith(skip_prefixes) if skip_prefixes else False:
+        if w["id"] in held_garmin or (w["id"].startswith("hevy:") and
+                                      (w.get("startDay"), (w.get("title") or "").strip().lower()) in held_hevy):
             counts["skipped_sessions"] += 1
             continue
         if not w.get("end"):          # still being logged on the phone
@@ -147,7 +179,8 @@ def import_export(con: sqlite3.Connection, path: str | Path, profile: Profile,
         if pattern is None:
             counts["unmapped"] += 1
         kg = _load_kg(s, _bodyweight_on(weights, s["workoutDay"], bodyweight_kg))
-        rir = s.get("repsInReserve")
+        rir = _number(s.get("repsInReserve"), 0, 10)
+        load_value = _number(s.get("loadValue"), 0, 10_000)
         con.execute(
             "INSERT INTO set_entry(id, session_id, day, position, exercise_id, source_exercise,"
             " granularity, side, side_inferred, kind, set_count, reps, hold_seconds, load_value, load_unit,"
@@ -156,10 +189,10 @@ def import_export(con: sqlite3.Connection, path: str | Path, profile: Profile,
             ("app:" + s["id"], "app:" + s["workoutID"], s["workoutDay"], s.get("position", 0),
              pattern, s["exercise"], "set", s.get("side", "both"), 1 if s.get("sideInferred") else 0,
              s.get("kind", "reps"), 1,
-             s.get("reps"), s.get("holdSeconds"), s.get("loadValue"),
-             s.get("loadUnit") if s.get("loadValue") is not None else None, s.get("convention"),
+             _number(s.get("reps"), 0, 100_000), _number(s.get("holdSeconds"), 0, 86_400), load_value,
+             s.get("loadUnit") if load_value is not None else None, s.get("convention"),
              kg, kg, "warmup" if s.get("isWarmup") else (s.get("tag") or "normal"),
-             None if rir is None else 10 - rir, s.get("pain"), s.get("notes") or None, SOURCE,
+             None if rir is None else 10 - rir, _number(s.get("pain"), 0, 10), s.get("notes") or None, SOURCE,
              s.get("tempo") if isinstance(s.get("tempo"), str) else None))
         counts["sets"] += 1
 
@@ -180,16 +213,23 @@ def import_export(con: sqlite3.Connection, path: str | Path, profile: Profile,
             " answered_at, pain, pain_type, notes, source) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             ("app:" + c["id"], "app:" + c["injuryID"],
              "app:" + c["workoutID"] if c.get("workoutID") else None, c["moment"],
-             _local(c["dueAt"]), c["dueDay"], _local(c.get("answeredAt")), c.get("pain"),
+             _local(c["dueAt"]), c["dueDay"], _local(c.get("answeredAt")), _number(c.get("pain"), 0, 10),
              c.get("painType"), c.get("notes") or None, SOURCE))
         counts["pain_checks"] += 1
 
     for m in raw.get("dailyMetrics", []):
+        # A value that is not a number is not stored: text in this column would
+        # pass SQLite's `value > 0` and stop the whole build in the ledger.
+        value = _number(m.get("value"), -1e9, 1e9)
+        if value is None or not all(isinstance(m.get(k), str) and m.get(k) for k in ("day", "metric", "source")):
+            counts["unreadable_metrics"] = counts.get("unreadable_metrics", 0) + 1
+            continue
         # Values the phone read from a watch keep the watch's own source name,
         # so the same night from two routes is one row, not two.
         con.execute("INSERT OR REPLACE INTO daily_metric(day, metric, value, unit, source)"
-                    " VALUES (?,?,?,?,?)", (m["day"], m["metric"], m["value"], None, m["source"]))
-        con.execute("INSERT OR IGNORE INTO app_metric_source(source) VALUES (?)", (m["source"],))
+                    " VALUES (?,?,?,?,?)", (m["day"], m["metric"], value, None, m["source"]))
+        con.execute("INSERT OR IGNORE INTO app_metric_row(day, metric, source) VALUES (?,?,?)",
+                    (m["day"], m["metric"], m["source"]))
         counts["daily_metrics"] += 1
     con.commit()
     return counts

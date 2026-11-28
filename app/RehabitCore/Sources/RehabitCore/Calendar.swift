@@ -14,6 +14,8 @@ public struct CalendarDay: Identifiable, Equatable, Sendable {
     /// Flare-ups logged that day, and the worst of them. A flare-up is not in `painHigh`.
     public let flares: Int
     public let flareHigh: Double?
+    /// The hardest session of the day, as the person rated it. Nil when none was rated.
+    public var effort: Double? { workouts.compactMap(\.effort).max() }
     public var id: Day { day }
     public var isEmpty: Bool { workouts.isEmpty && painHigh == nil && flares == 0 }
 }

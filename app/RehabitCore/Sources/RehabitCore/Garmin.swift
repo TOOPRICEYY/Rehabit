@@ -169,9 +169,16 @@ public actor GarminClient {
             let list = (try await json(path) as? [Any]) ?? []
             for activity in list {
                 let type = (GarminClient.dict(activity, "activityType", "typeKey") as? String) ?? "other"
+                // The moment it began is the watch's universal time; the day it belongs
+                // to is the date on the clock where the watch was. Reading the local
+                // clock time in this phone's zone put a session recorded on a trip
+                // hours away from where it was.
+                let localText = GarminClient.dict(activity, "startTimeLocal") as? String
+                let utc = (GarminClient.dict(activity, "startTimeGMT") as? String)
+                    .flatMap { GarminClient.localTime($0, zone: TimeZone(secondsFromGMT: 0) ?? zone) }
                 guard let id = GarminClient.number(GarminClient.dict(activity, "activityId")),
-                      let startText = GarminClient.dict(activity, "startTimeLocal") as? String,
-                      let start = GarminClient.localTime(startText, zone: zone) else { continue }
+                      let start = utc ?? localText.flatMap({ GarminClient.localTime($0, zone: zone) }) else { continue }
+                let day = localText.flatMap { Day(String($0.prefix(10))) }
                 let seconds = GarminClient.number(GarminClient.dict(activity, "duration")) ?? 0
                 let named = (GarminClient.dict(activity, "activityName") as? String).flatMap { $0.isEmpty ? nil : $0 }
                 guard type == "strength_training" else {
@@ -185,12 +192,12 @@ public actor GarminClient {
                         steps: GarminClient.number(GarminClient.dict(activity, "steps")))
                     out.append(ImportedWorkout(sourceID: String(Int64(id)), title: named ?? summary.name,
                                                start: start, end: start.addingTimeInterval(max(0, seconds)),
-                                               activity: summary))
+                                               activity: summary, day: day))
                     continue
                 }
                 var workout = ImportedWorkout(
                     sourceID: String(Int64(id)), title: named ?? "Strength",
-                    start: start, end: start.addingTimeInterval(max(0, seconds)))
+                    start: start, end: start.addingTimeInterval(max(0, seconds)), day: day)
                 for exercise in (GarminClient.dict(activity, "summarizedExerciseSets") as? [Any]) ?? [] {
                     let reps = Int(GarminClient.number(GarminClient.dict(exercise, "reps")) ?? 0)
                     guard reps > 0 else { continue }
