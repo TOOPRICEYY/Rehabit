@@ -39,29 +39,44 @@ def _sides(sides: set[str]) -> str:
     return "both sides" if {"left", "right"} <= sides else next(iter(sorted(sides)), "")
 
 
-def _value(kind: str, values: list[float]) -> str:
-    if kind not in _UNITS or not values:
-        return ""
-    low, high = min(values), max(values)
-    number = f"{high:g}" if low == high else f"{low:g} to {high:g}"
-    return f"{number}{_UNITS[kind]}"
+def _amount(kind: str, value: float) -> str:
+    """One value with its unit. A gap of years is said in years: "2671 days" is
+    a number nobody reads."""
+    if kind == "re_entry" and value >= 730:
+        return f"about {round(value / 365.25)} years"
+    return f"{value:g}{_UNITS[kind]}"
+
+
+def _note(kind: str, by_side: dict[str, list[float]]) -> str:
+    """The sides a tissue's rows cover and their value: "both sides, 60 days".
+    Where the two sides differ, each is said with its own: a calf back after a
+    month on one side and after years on the other is not "31 to 2671 days"."""
+    sides = _sides(set(by_side))
+    if kind not in _UNITS:
+        return sides
+    values = {side: max(v) for side, v in by_side.items() if v}
+    if not values:
+        return sides
+    if len(set(values.values())) == 1:
+        return ", ".join(x for x in (sides, _amount(kind, next(iter(values.values())))) if x)
+    return ", ".join(f"{side} {_amount(kind, values[side])}".strip() for side in sorted(values))
 
 
 def _tissue_statement(kind: str, day: str, rows: list[sqlite3.Row]) -> dict:
     by_tissue: dict[str, dict] = {}
     for r in rows:
-        entry = by_tissue.setdefault(r["scope"], {"tissue": r["scope"], "sides": set(), "values": []})
+        entry = by_tissue.setdefault(r["scope"], {"tissue": r["scope"], "sides": set(), "values": [],
+                                                  "by_side": defaultdict(list)})
         entry["sides"].add(r["side"] or "")
+        entry["by_side"][r["side"] or ""]       # a side with no value is still a side
         if r["value"] is not None:
             entry["values"].append(r["value"])
+            entry["by_side"][r["side"] or ""].append(r["value"])
     # Tissues that share a side and a value read as one group: "calf, achilles (both sides, 60 days)".
-    groups: dict[tuple[str, str], list[str]] = defaultdict(list)
+    groups: dict[str, list[str]] = defaultdict(list)
     for entry in by_tissue.values():
-        groups[(_sides(entry["sides"]), _value(kind, entry["values"]))].append(_name(entry["tissue"]))
-    parts = []
-    for (sides, value), names in groups.items():
-        note = ", ".join(x for x in (sides, value) if x)
-        parts.append(", ".join(names) + (f" ({note})" if note else ""))
+        groups[_note(kind, entry["by_side"])].append(_name(entry["tissue"]))
+    parts = [", ".join(names) + (f" ({note})" if note else "") for note, names in groups.items()]
     activity = next((r["exercise_id"] for r in rows if r["exercise_id"]), None)
     rule = _TISSUE_RULES[kind].format(activity=_name(activity).capitalize() if activity else "Activity")
     return {
