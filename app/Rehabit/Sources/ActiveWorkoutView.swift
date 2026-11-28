@@ -171,8 +171,10 @@ struct ActiveWorkoutView: View {
                     RestReadout(rest: rest, now: context.date)
                 } else {
                     let since = model.lastActivity.map { max(0, context.date.timeIntervalSince($0)) } ?? 0
+                    // Before the first set is done the clock counts from the start.
+                    let started = model.activeSets.contains(where: \.isDone)
                     VStack(alignment: .leading, spacing: 0) {
-                        Text("Since last set").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        Text(started ? "Since last set" : "Since start").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                         Text(Format.elapsed(since)).font(.title3.monospacedDigit().weight(.semibold))
                     }
                     .accessibilityElement(children: .combine)
@@ -799,6 +801,15 @@ struct RoundRow: View {
         }
         ForEach(round.members, id: \.id) { set in
             Section(round.isPair ? Format.side(set.side) : "") {
+                if set.kind != .hold && !set.isWarmup {
+                    Picker(selection: field(set, \.repsInReserve)) {
+                        Text("Not recorded").tag(Double?.none)
+                        ForEach([0.0, 1, 2, 3, 4, 5], id: \.self) { Text(Format.number($0)).tag(Double?.some($0)) }
+                    } label: {
+                        Label("Reps in reserve", systemImage: "gauge.with.dots.needle.33percent")
+                    }
+                    .pickerStyle(.menu)
+                }
                 Picker(selection: field(set, \.range)) {
                     Text("Not recorded").tag(RangeOfMotion?.none)
                     Text("Full").tag(RangeOfMotion?.some(.full))
@@ -976,9 +987,11 @@ struct SetCell: View {
                 if let refusal, !draft.isDone {
                     Label(refusal, systemImage: "exclamationmark.circle").font(.caption).foregroundStyle(.orange)
                 }
-                if !draft.isWarmup && draft.kind != .hold {
+                let usesRIR = model.activeSets.contains { $0.exercise == draft.exercise && $0.repsInReserve != nil }
+                if !draft.isWarmup && draft.kind != .hold && (usesRIR || plates != nil) {
                     HStack(spacing: 6) {
-                        // Reps in reserve on the row: one tap, a number.
+                        // Reps in reserve on the row once it is used for this exercise; first set from the set menu.
+                        if usesRIR {
                         Menu {
                             Picker("Reps in reserve", selection: $draft.repsInReserve) {
                                 Text("Not recorded").tag(Double?.none)
@@ -993,6 +1006,7 @@ struct SetCell: View {
                         }
                         .accessibilityLabel("Reps in reserve, set \(number)\(sideWords)")
                         .accessibilityValue(draft.repsInReserve.map { Format.number($0) } ?? "not recorded")
+                        }
                         if let plates {
                             Button { showingPlates = true } label: {
                                 Label("Plates", systemImage: "circle.grid.2x1")
