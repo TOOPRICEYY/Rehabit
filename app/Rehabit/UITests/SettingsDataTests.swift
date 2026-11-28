@@ -1,7 +1,7 @@
 import XCTest
 
 /// Settings on demo data: saving a body weight and seeing it on the chart,
-/// recently deleted workouts, and the spreadsheet export.
+/// recently deleted workouts, the spreadsheet export, and the Apple Health page.
 final class SettingsDataTests: XCTestCase {
     override func setUp() {
         continueAfterFailure = true
@@ -32,9 +32,35 @@ final class SettingsDataTests: XCTestCase {
         }
     }
 
+    private func openSettings(_ app: XCUIApplication) {
+        app.buttons["Settings"].firstMatch.tap()
+        // A swipe left open takes the first tap to close; tap again if needed.
+        if !app.navigationBars["Settings"].waitForExistence(timeout: 2) { app.buttons["Settings"].firstMatch.tap() }
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 3))
+    }
+
+    private func row(_ app: XCUIApplication, _ prefix: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
+    }
+
+    /// A row's label and value together, however SwiftUI splits them.
+    private func says(_ element: XCUIElement) -> String {
+        element.label + " " + String(describing: element.value ?? "")
+    }
+
+    /// Scrolls up, then down, until the element can be tapped.
+    private func find(_ element: XCUIElement, in app: XCUIApplication) {
+        var tries = 0
+        while !(element.exists && element.isHittable) && tries < 6 { app.swipeUp(); tries += 1 }
+        tries = 0
+        while !(element.exists && element.isHittable) && tries < 8 { app.swipeDown(); tries += 1 }
+    }
+
     func testBodyweightIsSavedAndCharted() {
         let app = launch()
-        app.buttons["Settings"].firstMatch.tap()
+        openSettings(app)
+        shot("00-settings")
+        row(app, "Body weight").tap()
         let field = app.textFields["Body weight in pounds"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         shot("01-before")
@@ -49,11 +75,15 @@ final class SettingsDataTests: XCTestCase {
         sleep(1)
         shot("02-saved-and-charted")
 
-        // The same weight in kilograms when the unit changes.
-        app.buttons["Unit, lb"].firstMatch.tap()
+        // Back in Settings the row shows the weight, and in kilograms once the unit changes.
+        app.navigationBars.buttons["Settings"].firstMatch.tap()
+        XCTAssertTrue(row(app, "Body weight").waitForExistence(timeout: 3))
+        XCTAssertTrue(says(row(app, "Body weight")).contains("170 lb"), "row says \(says(row(app, "Body weight")))")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Unit'")).firstMatch.tap()
         let kg = app.buttons["kg"].firstMatch
         if kg.waitForExistence(timeout: 2) { kg.tap() }
         sleep(1)
+        XCTAssertTrue(says(row(app, "Body weight")).contains("kg"), "row says \(says(row(app, "Body weight")))")
         shot("03-in-kg")
     }
 
@@ -61,25 +91,23 @@ final class SettingsDataTests: XCTestCase {
         let app = launch()
         // Delete one workout if the history offers it; the screen is checked either way.
         app.tabBars.buttons["Train"].tap()
-        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS ' sets'")).firstMatch
-        if row.waitForExistence(timeout: 3) {
-            reveal(row, in: app)
-            row.swipeLeft()
+        let workout = app.buttons.matching(NSPredicate(format: "label CONTAINS ' sets'")).firstMatch
+        if workout.waitForExistence(timeout: 3) {
+            reveal(workout, in: app)
+            workout.swipeLeft()
             let delete = app.buttons["Delete"].firstMatch
             if delete.waitForExistence(timeout: 2) { delete.tap() }
         }
         sleep(1)
 
-        // A swipe left open takes the first tap to close; tap again if needed.
-        app.buttons["Settings"].firstMatch.tap()
-        if !app.navigationBars["Settings"].waitForExistence(timeout: 2) { app.buttons["Settings"].firstMatch.tap() }
-        let link = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Recently deleted'")).firstMatch
+        openSettings(app)
+        let link = row(app, "Recently deleted")
         reveal(link, in: app)
         XCTAssertTrue(link.exists)
-        shot("10-your-data")
+        shot("10-data")
         link.tap()
         XCTAssertTrue(app.navigationBars["Recently deleted"].waitForExistence(timeout: 3))
-        XCTAssertTrue(app.staticTexts["Deleted workouts are kept for 30 days. A restored workout comes back with its sets, finished."].exists)
+        XCTAssertTrue(app.staticTexts["Kept for 30 days."].exists)
         sleep(1)
         shot("11-recently-deleted")
         let restore = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Restore '")).firstMatch
@@ -90,21 +118,21 @@ final class SettingsDataTests: XCTestCase {
             XCTAssertTrue(app.staticTexts["Nothing deleted"].waitForExistence(timeout: 3))
             sleep(1)
             shot("12-restored")
+            // Back in Settings the count is read again.
+            app.navigationBars.buttons["Settings"].firstMatch.tap()
+            XCTAssertTrue(says(row(app, "Recently deleted")).contains("None"), "row says \(says(row(app, "Recently deleted")))")
         }
     }
 
     func testExportSpreadsheet() {
         let app = launch()
-        app.buttons["Settings"].firstMatch.tap()
-        let export = app.buttons["Export spreadsheet"]
-        reveal(export, in: app)
-        XCTAssertTrue(export.exists)
-        export.tap()
-        let share = app.buttons["Share rehabit-export.csv"]
-        XCTAssertTrue(share.waitForExistence(timeout: 3))
+        openSettings(app)
+        let share = row(app, "Export spreadsheet (CSV)")
         reveal(share, in: app)
+        XCTAssertTrue(share.exists)
+        XCTAssertTrue(row(app, "Export everything (JSON)").exists)
         sleep(1)
-        shot("20-export-ready")
+        shot("20-export")
         share.tap()
         // The system share sheet, with the file's name or its actions.
         let sheet = app.otherElements["ActivityListView"].firstMatch
@@ -115,6 +143,38 @@ final class SettingsDataTests: XCTestCase {
         XCTAssertTrue(shown, "the share sheet did not appear")
     }
 
+    /// Settings → Connections → Apple Health in demo mode: the status line and
+    /// the Connect action, with nothing connected.
+    func testAppleHealthPageShowsStatus() {
+        let app = launch()
+        openSettings(app)
+        let health = app.buttons["connection-health"]
+        reveal(health, in: app)
+        XCTAssertTrue(health.exists)
+        for id in ["connection-garmin", "connection-hevy", "connection-mac"] {
+            let other = app.buttons[id]
+            reveal(other, in: app)
+            XCTAssertTrue(other.exists, "\(id) is missing")
+        }
+        shot("40-connections")
+        reveal(health, in: app)
+        if !health.isHittable { app.swipeDown() }
+        health.tap()
+        XCTAssertTrue(app.navigationBars["Apple Health"].waitForExistence(timeout: 3))
+        let status = app.descendants(matching: .any)["health-status"].firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 3))
+        let words = says(status)
+        XCTAssertTrue(["Not connected", "Connected", "Updated", "Not updated"].contains { words.contains($0) }, "status says \(words)")
+        if words.contains("Not connected") {
+            XCTAssertTrue(app.buttons["Connect"].exists)
+        } else {
+            XCTAssertTrue(app.buttons["Refresh now"].exists)
+            XCTAssertTrue(app.staticTexts["step-weighting"].exists)
+        }
+        sleep(1)
+        shot("41-apple-health")
+    }
+
     func testDarkModeAndLargeText() {
         let app = XCUIApplication()
         XCUIDevice.shared.appearance = .dark
@@ -122,20 +182,29 @@ final class SettingsDataTests: XCTestCase {
         app.launch()
         XCUIDevice.shared.appearance = .dark
         sleep(2)
-        app.buttons["Settings"].firstMatch.tap()
-        let field = app.textFields.firstMatch
-        if field.waitForExistence(timeout: 5) {
-            field.tap()
-            field.typeText("171")
-            app.buttons["Save body weight for today"].tap()
-        }
+        openSettings(app)
         sleep(1)
         shot("30-dark-large")
-        let link = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Recently deleted'")).firstMatch
-        reveal(link, in: app)
+        let health = app.buttons["connection-health"]
+        reveal(health, in: app)
+        sleep(1)
+        shot("31-dark-large-connections")
         app.swipeUp()
         sleep(1)
-        shot("31-dark-large-your-data")
+        shot("32-dark-large-data")
+        find(health, in: app)
+        health.tap()
+        XCTAssertTrue(app.navigationBars["Apple Health"].waitForExistence(timeout: 3))
+        sleep(1)
+        shot("33-dark-large-apple-health")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 3))
+        let mac = app.buttons["connection-mac"]
+        find(mac, in: app)
+        mac.tap()
+        XCTAssertTrue(app.navigationBars["Mac sync"].waitForExistence(timeout: 3))
+        sleep(1)
+        shot("34-dark-large-mac-sync")
         XCUIDevice.shared.appearance = .light
     }
 }

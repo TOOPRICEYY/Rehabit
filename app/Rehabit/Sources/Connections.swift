@@ -43,11 +43,15 @@ enum Keychain {
         return String(data: data, encoding: .utf8)
     }
 
+    /// Replaces the secret in place, so a failed write never loses the old one.
     @discardableResult
     static func write(_ name: String, _ value: String) -> Bool {
-        SecItemDelete(query(name) as CFDictionary)
+        let data = Data(value.utf8)
+        let updated = SecItemUpdate(query(name) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if updated == errSecSuccess { return true }
+        guard updated == errSecItemNotFound else { return false }
         var q = query(name)
-        q[kSecValueData as String] = Data(value.utf8)
+        q[kSecValueData as String] = data
         q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         return SecItemAdd(q as CFDictionary, nil) == errSecSuccess
     }
@@ -63,13 +67,77 @@ enum GarminAccount {
     }
 }
 
-/// Refreshes every connected source by itself when the app comes to the
-/// front, at most every two hours each: Apple Health (once the person has
-/// connected it from Settings, so no permission prompt ever appears on its
-/// own) and Garmin (recovery values and sessions: strength, runs, rides,
-/// walks). The first refresh of a source looks back 90 days, later ones 14.
-/// Reading the same day or session twice adds nothing. Each source runs on
-/// its own, so one failing does not stop the other.
+/// What each source last did, for the Settings rows and pages. Kept in
+/// UserDefaults and mirrored here so the screens update as a refresh ends.
+@MainActor
+@Observable
+final class RefreshLog {
+    static let shared = RefreshLog()
+
+    private(set) var lastRun: [AutoRefresh.Source: Date] = [:]
+    private(set) var lastResult: [AutoRefresh.Source: String] = [:]
+    /// The last attempt failed or was skipped (the result says why).
+    private(set) var failed: Set<AutoRefresh.Source> = []
+    private(set) var running: Set<AutoRefresh.Source> = []
+    private(set) var healthConnected: Bool
+    /// When the heart-rate weighting of steps last stored anything, and for how many days.
+    private(set) var stepWeighting: (date: Date, days: Int)?
+
+    private let defaults = UserDefaults.standard
+
+    private init() {
+        healthConnected = defaults.bool(forKey: AutoRefresh.healthConnectedKey)
+        for source in AutoRefresh.Source.allCases {
+            lastRun[source] = defaults.object(forKey: "auto-last-run-\(source.rawValue)") as? Date
+            lastResult[source] = defaults.string(forKey: "auto-last-result-\(source.rawValue)")
+            if defaults.bool(forKey: "auto-failed-\(source.rawValue)") { failed.insert(source) }
+        }
+        if let date = defaults.object(forKey: "step-weight-last-run") as? Date {
+            stepWeighting = (date, defaults.integer(forKey: "step-weight-days"))
+        }
+    }
+
+    func record(_ source: AutoRefresh.Source, _ text: String, ranAt: Date?) {
+        if let ranAt {
+            lastRun[source] = ranAt
+            defaults.set(ranAt, forKey: "auto-last-run-\(source.rawValue)")
+        }
+        lastResult[source] = text
+        defaults.set(text, forKey: "auto-last-result-\(source.rawValue)")
+        if ranAt == nil { failed.insert(source) } else { failed.remove(source) }
+        defaults.set(ranAt == nil, forKey: "auto-failed-\(source.rawValue)")
+    }
+
+    func setHealthConnected(_ on: Bool) {
+        healthConnected = on
+        defaults.set(on, forKey: AutoRefresh.healthConnectedKey)
+    }
+
+    func stepWeightingRan(days: Int, at date: Date = Date()) {
+        stepWeighting = (date, days)
+        defaults.set(date, forKey: "step-weight-last-run")
+        defaults.set(days, forKey: "step-weight-days")
+    }
+
+    /// Whether a Garmin key is on this phone. Read from the Keychain when
+    /// Settings opens (`checkGarmin`), not on every render.
+    private(set) var garminConnected = false
+    func checkGarmin() { garminConnected = GarminAccount.isConnected }
+    func setGarminConnected(_ on: Bool) { garminConnected = on }
+
+    /// Marks a source busy; false if it already is.
+    func begin(_ source: AutoRefresh.Source) -> Bool { running.insert(source).inserted }
+    func end(_ source: AutoRefresh.Source) { running.remove(source) }
+}
+
+/// Refreshes every connected source when the app comes to the front, at most
+/// every two hours each, and on "Refresh now": Apple Health (once connected
+/// from Settings) and Garmin (recovery values and sessions: strength, runs,
+/// rides, walks). The first read of a source covers 90 days; later ones go
+/// back to two days before the last good read, and never less than 14 days.
+/// Reading the same day or session twice adds nothing. Each source runs on its
+/// own, so one failing does not stop the other. The automatic refresh never
+/// shows a permission sheet: when Apple Health would ask, it skips with a note.
 @MainActor
 enum AutoRefresh {
     enum Source: String, CaseIterable {
@@ -78,38 +146,119 @@ enum AutoRefresh {
     }
 
     static let interval: TimeInterval = 2 * 3600
-    private static var running: Set<Source> = []
+    static let firstDays = 90
     static let healthConnectedKey = "health-connected"
+    private static var log: RefreshLog { .shared }
 
-    static func lastRun(_ source: Source) -> Date? { UserDefaults.standard.object(forKey: "auto-last-run-\(source.rawValue)") as? Date }
-    static func lastResult(_ source: Source) -> String? { UserDefaults.standard.string(forKey: "auto-last-result-\(source.rawValue)") }
+    static var healthConnected: Bool { log.healthConnected }
 
-    /// "Last refreshed 20 minutes ago: 2 other activities added."
-    static func statusLine(_ source: Source) -> String? {
-        guard let result = lastResult(source) else { return nil }
-        guard let last = lastRun(source) else { return result }
-        return "Last refreshed \(last.formatted(.relative(presentation: .named))): \(result)"
+    /// Days to read: 90 the first time, else back to two days before the last
+    /// good read (late-syncing values), and at least 14.
+    static func window(_ source: Source, now: Date = Date()) -> Int {
+        guard let last = log.lastRun[source] else { return firstDays }
+        let since = Day(now).number - Day(last).number
+        return max(14, since + 2)
     }
 
-    private static func record(_ source: Source, _ text: String, ranAt: Date?) {
-        if let ranAt { UserDefaults.standard.set(ranAt, forKey: "auto-last-run-\(source.rawValue)") }
-        UserDefaults.standard.set(text, forKey: "auto-last-result-\(source.rawValue)")
+    static func runIfDue(_ model: AppModel, now: Date = Date()) {
+        guard !Demo.isRunning else { return }
+        for source in Source.allCases where !log.running.contains(source) {
+            if let last = log.lastRun[source], now.timeIntervalSince(last) < interval { continue }
+            switch source {
+            case .health: guard healthConnected else { continue }
+            case .garmin: guard GarminAccount.isConnected else { continue }
+            }
+            Task { await refresh(source, model, interactive: false, now: now) }
+        }
     }
 
-    static var healthConnected: Bool {
-        get { UserDefaults.standard.bool(forKey: healthConnectedKey) }
-        set { UserDefaults.standard.set(newValue, forKey: healthConnectedKey) }
+    /// One refresh of one source. `interactive` is a tap: Apple Health may then
+    /// show its sheet for the daily values. Workouts and heart rate are asked
+    /// for only from their own row (`allowHealthSessions`).
+    static func refresh(_ source: Source, _ model: AppModel, interactive: Bool, now: Date = Date()) async {
+        guard log.begin(source) else { return }
+        defer { log.end(source) }
+        let days = window(source, now: now)
+        switch source {
+        case .health: await refreshHealth(model, days: days, interactive: interactive, now: now)
+        case .garmin: await refreshGarmin(model, days: days, now: now)
+        }
     }
+
+    /// The first tap on Connect: asks for the daily values, then reads them.
+    static func connectHealth(_ model: AppModel) async {
+        guard HealthKitSource.isAvailable else {
+            log.record(.health, "Health data is not available on this device.", ranAt: nil)
+            return
+        }
+        log.setHealthConnected(true)
+        await refresh(.health, model, interactive: true)
+    }
+
+    /// The tap on "Allow workouts and heart rate": the second sheet, then a read.
+    static func allowHealthSessions(_ model: AppModel) async {
+        try? await HealthKitSource().requestActivityAccess()
+        guard log.begin(.health) else { return }
+        defer { log.end(.health) }
+        if let text = await readHealthSessions(model, days: window(.health)) {
+            log.record(.health, text.prefix(1).uppercased() + text.dropFirst() + ".", ranAt: Date())
+        }
+    }
+
+    private static func refreshHealth(_ model: AppModel, days: Int, interactive: Bool, now: Date) async {
+        let source = HealthKitSource(prompting: interactive)
+        if !interactive, await source.needsPermission(for: HealthKitSource.dailyTypes) {
+            log.record(.health, "Apple Health is asking for permission again. Tap Refresh now to allow it.", ranAt: nil)
+            return
+        }
+        let count = await model.importHealth(from: source, days: days)
+        guard let count else {
+            log.record(.health, "Could not read Health: \(model.lastError ?? "not available or not allowed").", ranAt: nil)
+            return
+        }
+        let extras = await readHealthSessions(model, days: days)
+        let parts = [count > 0 ? "\(count) daily values read" : nil, extras].compactMap { $0 }
+        if interactive, count == 0, log.lastRun[.health] == nil {
+            // Apple does not tell an app whether reading was refused; refused and empty look the same.
+            log.record(.health, "Nothing was returned. If you expected data, allow Rehabit in the Health app under Sharing, then Apps.", ranAt: now)
+            return
+        }
+        log.record(.health, parts.isEmpty ? "Nothing new." : sentence(parts.joined(separator: "; ")), ranAt: now)
+    }
+
+    private static func refreshGarmin(_ model: AppModel, days: Int, now: Date) async {
+        guard let client = GarminAccount.client() else {
+            log.record(.garmin, "No Garmin key on this phone.", ranAt: nil)
+            return
+        }
+        let values = await model.importHealth(from: GarminSource(client: client), days: days)
+        let sessions = await model.importGarminWorkouts(from: client, days: days)
+        guard let sessions else {
+            log.record(.garmin, "Could not read Garmin: \(model.lastError ?? "no reason given").", ranAt: nil)
+            return
+        }
+        var parts: [String] = []
+        if sessions.workoutsAdded > 0 { parts.append(Format.count(sessions.workoutsAdded, "strength session")) }
+        if sessions.activitiesAdded > 0 {
+            parts.append("\(sessions.activitiesAdded) \(sessions.activitiesAdded == 1 ? "other activity" : "other activities")")
+        }
+        if let values, values > 0 { parts.append("\(values) daily values") }
+        var text = parts.isEmpty ? "Nothing new." : sentence(parts.joined(separator: ", ") + " added")
+        if sessions.activitiesUpdated > 0 { text += " \(sessions.activitiesUpdated) changed on Garmin were updated." }
+        if !sessions.unmapped.isEmpty { text += " Not counted toward load: " + sessions.unmapped.joined(separator: ", ") + "." }
+        log.record(.garmin, text, ranAt: now)
+    }
+
+    private static func sentence(_ text: String) -> String { text.prefix(1).uppercased() + text.dropFirst() + "." }
 
     /// Workouts recorded in Apple Health (pickleball from an Apple Watch, say),
-    /// and the heart-rate weighting of steps. Reading workouts and heart rate
-    /// needs a second permission: asked only when `ask` (the person tapped),
-    /// otherwise skipped with a note. Nil when nothing to say.
-    static func readHealthSessions(_ model: AppModel, days: Int, ask: Bool) async -> String? {
+    /// and the heart-rate weighting of steps. These need a second permission,
+    /// which is never asked here: without it they are skipped with a note.
+    /// Nil when there is nothing to say.
+    static func readHealthSessions(_ model: AppModel, days: Int) async -> String? {
         let source = HealthKitSource()
-        if await source.needsPermission(for: HealthKitSource.activityTypes) {
-            guard ask else { return "tap Read from Apple Health once to allow workouts and heart rate" }
-            try? await source.requestActivityAccess()
+        guard !(await source.needsPermission(for: HealthKitSource.activityTypes)) else {
+            return "workouts and heart rate not allowed yet"
         }
         let today = Day(Date())
         guard let found = try? await source.workouts(from: today.adding(-days), through: today) else { return nil }
@@ -123,57 +272,11 @@ enum AutoRefresh {
             }
         }
         let summary = model.importWorkouts(fresh, source: "apple_health", inferSide: false)
-        let weighted = await StepWeightRefresh.run(model, days: days)
+        let weighted = await StepWeightRefresh.run(model)
         var parts: [String] = []
         if summary.activitiesAdded > 0 { parts.append("\(summary.activitiesAdded) \(summary.activitiesAdded == 1 ? "workout" : "workouts") added") }
         if summary.activitiesUpdated > 0 { parts.append("\(summary.activitiesUpdated) updated") }
         if let weighted { parts.append(weighted) }
         return parts.isEmpty ? nil : parts.joined(separator: ", ")
-    }
-
-    static func runIfDue(_ model: AppModel, now: Date = Date()) {
-        guard !Demo.isRunning else { return }
-        for source in Source.allCases where !running.contains(source) {
-            if let last = lastRun(source), now.timeIntervalSince(last) < interval { continue }
-            let days = lastRun(source) == nil ? 90 : 14
-            switch source {
-            case .health:
-                guard healthConnected else { continue }
-                running.insert(source)
-                Task { @MainActor in
-                    defer { running.remove(source) }
-                    let count = await model.importHealth(from: HealthKitSource(), days: days)
-                    guard let count else {
-                        record(source, "could not read Health: \(model.lastError ?? "not available").", ranAt: nil)
-                        return
-                    }
-                    let extras = await readHealthSessions(model, days: days, ask: false)
-                    let parts = [count > 0 ? "\(count) daily values read" : nil, extras].compactMap { $0 }
-                    record(source, parts.isEmpty ? "nothing new." : parts.joined(separator: "; ") + ".", ranAt: now)
-                }
-            case .garmin:
-                guard let client = GarminAccount.client() else { continue }
-                running.insert(source)
-                Task { @MainActor in
-                    defer { running.remove(source) }
-                    let values = await model.importHealth(from: GarminSource(client: client), days: days)
-                    let sessions = await model.importGarminWorkouts(from: client, days: days)
-                    guard let sessions else {
-                        record(source, "could not read Garmin: \(model.lastError ?? "no reason given").", ranAt: nil)
-                        return
-                    }
-                    var parts: [String] = []
-                    if sessions.workoutsAdded > 0 { parts.append(Format.count(sessions.workoutsAdded, "strength session")) }
-                    if sessions.activitiesAdded > 0 {
-                        parts.append("\(sessions.activitiesAdded) \(sessions.activitiesAdded == 1 ? "other activity" : "other activities")")
-                    }
-                    if sessions.activitiesUpdated > 0 {
-                        parts.append("\(sessions.activitiesUpdated) renamed or changed on Garmin")
-                    }
-                    if let values, values > 0 { parts.append("\(values) daily values") }
-                    record(source, parts.isEmpty ? "nothing new." : parts.joined(separator: ", ") + " added.", ranAt: now)
-                }
-            }
-        }
     }
 }

@@ -1,8 +1,8 @@
 import RehabitCore
 import SwiftUI
 
-/// A card at the top of the Injuries tab when records prepared on the Mac are
-/// waiting. Nothing is stored until "Add all" in the review sheet.
+/// A card for records prepared on the Mac that are waiting (on Today, and on
+/// Settings › Mac sync). Nothing is stored until "Add all" in the review sheet.
 struct IncomingCard: View {
     let records: IncomingRecords
     let open: () -> Void
@@ -72,7 +72,7 @@ struct IncomingRecordsView: View {
                 }
                 Section {
                 } footer: {
-                    Text("Adding stores these on this phone. Anything with the same record already here is updated to this version; nothing is deleted. \(records.unreadable > 0 ? "\(records.unreadable) records in the file could not be read by this version and are left out." : "")")
+                    Text("Records already here are updated; nothing is deleted.\(records.unreadable > 0 ? " \(records.unreadable) could not be read by this version and are left out." : "")")
                 }
             }
             .navigationTitle(Self.headline(records))
@@ -157,5 +157,30 @@ struct IncomingRecordsView: View {
         case .week: return "the week of \(date.formatted(.dateTime.day().month(.abbreviated).year()))"
         case .month: return date.formatted(.dateTime.month(.wide).year())
         }
+    }
+}
+
+/// The review sheet for what the Mac left waiting (`MacSync.inbox`), so every
+/// screen that offers the card wires it the same way.
+private struct IncomingRecordsSheet: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Binding var isPresented: Bool
+    @State private var sync = MacSync.shared
+
+    func body(content: Content) -> some View {
+        content.sheet(isPresented: $isPresented) {
+            if let waiting = sync.inbox {
+                IncomingRecordsView(records: waiting, onAdd: {
+                    sync.takeInbox(model)
+                    isPresented = false
+                }, onLater: { isPresented = false })
+            }
+        }
+    }
+}
+
+extension View {
+    func incomingRecordsSheet(isPresented: Binding<Bool>) -> some View {
+        modifier(IncomingRecordsSheet(isPresented: isPresented))
     }
 }

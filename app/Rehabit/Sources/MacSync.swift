@@ -13,7 +13,7 @@ import RehabitCore
 @Observable
 final class MacSync {
     static let shared = MacSync()
-    static let fileName = "rehabit-export.json"
+    nonisolated static let fileName = "rehabit-export.json"
     /// Records prepared on the Mac (by Claude, say) for the app to take in,
     /// after the person has looked at them.
     static let inboxName = "rehabit-inbox.json"
@@ -24,6 +24,8 @@ final class MacSync {
     private(set) var lastSync: Date?
     private(set) var lastError: String?
     private(set) var busy = false
+    /// Records changed while a write was under way.
+    private var again = false
     private var pending: Task<Void, Never>?
     /// What the inbox file would add, when it would add anything.
     private(set) var inbox: IncomingRecords?
@@ -70,25 +72,48 @@ final class MacSync {
         }
     }
 
+    /// Writes the export now. The records are read here, on the main actor;
+    /// the JSON is built and the coordinated iCloud write done off it, since a
+    /// coordinated write waits for iCloud and Files to give way. A change that
+    /// arrives during a write is written once more when it ends.
     func syncNow(_ model: AppModel) {
         pending?.cancel()
-        guard let data = model.exportJSON() else {
+        guard !busy else { again = true; return }
+        guard let snapshot = model.exportSnapshot() else {
             lastError = "The export could not be prepared."
             return
         }
+        let folder: URL
+        do { folder = try resolveFolder() } catch {
+            lastError = "Could not find the folder: \(error.localizedDescription)"
+            return
+        }
         busy = true
-        defer { busy = false }
-        do {
-            let folder = try resolveFolder()
-            let access = folder.startAccessingSecurityScopedResource()
-            defer { if access { folder.stopAccessingSecurityScopedResource() } }
-            try Self.write(data, to: folder.appendingPathComponent(Self.fileName))
-            lastSync = Date()
-            UserDefaults.standard.set(lastSync, forKey: Self.lastSyncKey)
-            lastError = nil
-            checkInbox(model)
-        } catch {
-            lastError = "Could not write to the folder: \(error.localizedDescription)"
+        let file = folder.appendingPathComponent(Self.fileName)
+        Task {
+            let failure = await Task.detached(priority: .utility) { () -> String? in
+                let access = folder.startAccessingSecurityScopedResource()
+                defer { if access { folder.stopAccessingSecurityScopedResource() } }
+                do {
+                    try MacSync.write(try Store.encodeSnapshot(snapshot), to: file)
+                    return nil
+                } catch {
+                    return error.localizedDescription
+                }
+            }.value
+            busy = false
+            if let failure {
+                lastError = "Could not write to the folder: \(failure)"
+            } else {
+                lastSync = Date()
+                UserDefaults.standard.set(lastSync, forKey: Self.lastSyncKey)
+                lastError = nil
+                checkInbox(model)
+            }
+            if again {
+                again = false
+                syncNow(model)
+            }
         }
     }
 
@@ -122,9 +147,21 @@ final class MacSync {
     @discardableResult
     func offer(_ data: Data?, model: AppModel) -> Bool {
         guard let data, let records = try? model.incoming(data) else { return false }
+        hold(records, data)
+        return true
+    }
+
+    /// Same, for a file picked by hand, with the reason when it cannot be read.
+    /// Returns what it would add (empty when it would add nothing).
+    func offerPicked(_ data: Data, model: AppModel) throws -> IncomingRecords {
+        let records = try model.incoming(data)
+        hold(records, data)
+        return records
+    }
+
+    private func hold(_ records: IncomingRecords, _ data: Data) {
         inbox = records.isEmpty ? nil : records
         inboxData = records.isEmpty ? nil : data
-        return true
     }
 
     /// Stores what was offered, once the person said so, and writes a fresh
@@ -201,7 +238,7 @@ final class MacSync {
     }
 
     /// A coordinated, atomic replace, so iCloud and the Mac never see half a file.
-    static func write(_ data: Data, to file: URL) throws {
+    nonisolated static func write(_ data: Data, to file: URL) throws {
         var coordinationError: NSError?
         var writeError: Error?
         NSFileCoordinator().coordinate(writingItemAt: file, options: .forReplacing, error: &coordinationError) { url in

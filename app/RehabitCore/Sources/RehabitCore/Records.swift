@@ -95,6 +95,8 @@ extension AppModel {
     }
 
     public func exportJSON() -> Data? { try? store.snapshotJSON(at: now()) }
+    /// The records an export holds, read now; `Store.encodeSnapshot` turns them into the file.
+    public func exportSnapshot() -> Snapshot? { try? store.snapshot(at: now()) }
 
     public func merge(_ data: Data) -> Int {
         var changed = 0

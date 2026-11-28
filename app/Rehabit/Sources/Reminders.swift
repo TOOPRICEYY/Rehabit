@@ -5,42 +5,45 @@ import UserNotifications
 
 /// Local notifications for the pain check-ins: one per round of questions,
 /// not one per question.
+@MainActor
 enum Reminders {
-    static let thread = "pain-check-ins"
+    nonisolated static let thread = "pain-check-ins"
+    /// The sync before this one. Each waits for the last, so two close together
+    /// (an answer, then the minute tick) cannot interleave: otherwise the first
+    /// one's withdrawal could land after the second had scheduled a new round.
+    private static var last: Task<Void, Never>?
 
     /// Makes the pending reminders match the rounds still to come: those no
     /// longer wanted are withdrawn and the rest scheduled (a round's id is the
     /// notification's id, so scheduling twice replaces it). Permission is only
-    /// asked for when there is something to remind about.
-    private static let queue = DispatchQueue(label: "rehabit.reminders", qos: .utility)
-
-    /// Runs away from the main thread: the notification centre can block.
+    /// asked for when there is something to remind about. Runs away from the
+    /// main thread: the notification centre can block.
     static func sync(_ rounds: [ReminderRound]) {
-        queue.async { place(rounds) }
+        let previous = last
+        last = Task.detached(priority: .utility) {
+            await previous?.value
+            await place(rounds)
+        }
     }
 
-    private static func place(_ rounds: [ReminderRound]) {
+    nonisolated private static func place(_ rounds: [ReminderRound]) async {
         let center = UNUserNotificationCenter.current()
         let wanted = Set(rounds.map(\.id))
-        center.getPendingNotificationRequests { pending in
-            let stale = pending.map(\.identifier).filter { !wanted.contains($0) }
-            center.removePendingNotificationRequests(withIdentifiers: stale)
-        }
+        let stale = await center.pendingNotificationRequests().map(\.identifier).filter { !wanted.contains($0) }
+        if !stale.isEmpty { center.removePendingNotificationRequests(withIdentifiers: stale) }
         guard !rounds.isEmpty, !Demo.isRunning else { return }
-        center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
-            guard granted else { return }
-            for round in rounds {
-                let delay = round.fireAt.timeIntervalSinceNow
-                guard delay > 1 else { continue }
-                let content = UNMutableNotificationContent()
-                content.title = round.title
-                content.body = round.body
-                content.sound = .default
-                content.threadIdentifier = thread
-                center.add(UNNotificationRequest(
-                    identifier: round.id, content: content,
-                    trigger: UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false)))
-            }
+        guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return }
+        for round in rounds {
+            let delay = round.fireAt.timeIntervalSinceNow
+            guard delay > 1 else { continue }
+            let content = UNMutableNotificationContent()
+            content.title = round.title
+            content.body = round.body
+            content.sound = .default
+            content.threadIdentifier = thread
+            try? await center.add(UNNotificationRequest(
+                identifier: round.id, content: content,
+                trigger: UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false)))
         }
     }
 }

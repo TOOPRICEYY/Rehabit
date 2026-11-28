@@ -95,39 +95,50 @@ extension HealthKitSource {
 }
 
 /// Steps weighted by the heart rate they were taken at (the core's
-/// StepWeighting), from Apple Health's hourly steps and heart rate. Stored as
-/// one daily value per day; the last two days are worked out again on every
-/// read, since heart rate can sync late.
+/// StepWeighting), from Apple Health's steps and heart rate. Stored as one
+/// daily value per day, and only for the last 14 days, which are read by the
+/// minute: there step bursts and heart rate line up. The 28 days before that
+/// are read by the hour, only for the usual walking heart rate, and never
+/// stored, so a coarse value cannot replace a good one from an earlier run.
+/// Those 14 days are worked out again on every read, since heart rate can sync late.
 @MainActor
 enum StepWeightRefresh {
+    /// Days read by the minute and stored, today included.
+    static let storedDays = 14
+
     /// A short note of what was stored, or nil.
-    static func run(_ model: AppModel, days: Int) async -> String? {
+    static func run(_ model: AppModel) async -> String? {
         let source = HealthKitSource()
         guard !(await source.needsPermission(for: HealthKitSource.activityTypes)) else { return nil }
         let today = Day(Date())
-        // 28 days more than asked, for the usual walking heart rate.
-        let from = today.adding(-(days + 28))
-        // Minutes for the last two weeks, where step bursts and heart rate line up;
-        // hours before that, which is plenty for the 28-day walking heart rate.
-        let recent = today.adding(-13)
+        let recent = today.adding(-(storedDays - 1))
+        // 28 days before the first stored day, for the usual walking heart rate.
+        let from = recent.adding(-28)
         guard let oldSteps = try? await source.samples(.stepCount, from: from, through: recent.adding(-1), minutes: 60),
               let oldHeart = try? await source.samples(.heartRate, from: from, through: recent.adding(-1), minutes: 60),
               let newSteps = try? await source.samples(.stepCount, from: recent, through: today, minutes: 1),
               let newHeart = try? await source.samples(.heartRate, from: recent, through: today, minutes: 1) else { return nil }
         let steps = oldSteps + newSteps, heart = oldHeart + newHeart
-        let excluded = model.workouts.map { DateInterval(start: $0.start, end: max($0.start, $0.end ?? $0.start)) }
+        let start = from.start()
+        let excluded = model.workouts.compactMap { w -> DateInterval? in
+            let end = max(w.start, w.end ?? w.start)
+            return end < start ? nil : DateInterval(start: w.start, end: end)
+        }
         var resting: [Day: Double] = [:]
-        for m in model.dailyMetrics(MetricName.restingHeartRate) where m.value > 0 {
+        for m in model.dailyMetrics(MetricName.restingHeartRate) where m.value > 0 && m.day >= from.adding(-28) {
             resting[m.day] = min(resting[m.day] ?? .infinity, m.value)
         }
-        let weights = StepWeighting.dayWeights(steps: steps, heartRate: heart, excluded: excluded,
-                                               restingHR: resting, zone: .current)
-        let keep = today.adding(-days)
-        let rows = weights.filter { $0.key >= keep }.map {
+        let zone = TimeZone.current
+        // Pure and slow (tens of thousands of samples): off the main thread.
+        let weights = await Task.detached(priority: .utility) {
+            StepWeighting.dayWeights(steps: steps, heartRate: heart, excluded: excluded, restingHR: resting, zone: zone)
+        }.value
+        let rows = weights.filter { $0.key >= recent && $0.key <= today }.map {
             DailyMetric(day: $0.key, metric: MetricName.stepHRWeight, value: $0.value, source: source.name)
         }
         guard !rows.isEmpty else { return nil }
         model.saveDailyMetrics(rows)
+        RefreshLog.shared.stepWeightingRan(days: rows.count)
         return "heart-rate weighting of steps for \(rows.count) days"
     }
 }
