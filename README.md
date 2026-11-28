@@ -31,11 +31,23 @@ Nothing here is clinical advice. The numbers are starting values, labelled as se
   session effort, a calendar, an injury timeline and a report in Markdown for a therapist,
   recovery readings (heart-rate variability, resting heart rate, sleep, steps) against the
   person's own last four weeks. These describe; none of them scores or advises.
+  One summary for the first screen (`AppModel.today()`): the routine done longest ago,
+  questions due, each plan at a glance (limits, the last session against them, the next
+  milestone as numbers), and tissue weeks worth a line. A tissue's week is called above
+  or below usual only against its own weeks: beyond 19 in 20 of the weekly ratios of its
+  last year, and at least a fifth from usual, once it has thirty such weeks. A fixed band
+  around 1 fired in most ordinary fortnights. An injured tissue is always listed.
+  A usual week that cannot be worked out yet is unknown, never shown as zero.
 - **Data.** SQLite storage, a JSON snapshot two devices can merge (the newer change wins,
   deletions included), Hevy and Garmin import, a spreadsheet export, deleted workouts kept
   for 30 days, and inbox files prepared on the Mac that the person imports with a tap.
   A session a watch and the phone both recorded is shown as a proposal to review, never
-  merged by rule.
+  merged by rule. Two records of one activity with no sets (a game the watch recorded and
+  the person also logged by hand, sharing most of their time) stay two records, but their
+  load is counted once, from the fuller record, until the person says they were two
+  sessions. A daily value two devices hold differently is settled by which changed last
+  (a step count, which only grows, by the larger), and a deleted activity is kept for 30
+  days like any workout.
 
     cd app/RehabitCore && swift test          # macOS or Linux (needs libsqlite3-dev)
 
@@ -89,7 +101,25 @@ Android.
    resting), kept between 0.3 and 4, with steps inside a recorded workout and steps with
    no heart rate at 1. Two flags follow sessions on foot: `activity_jump` (a session's
    load 1.5 times the typical one of its kind in 28 days, on its main tissues) and
-   `heavy_pair` (two of a tissue's top-10-percent days within 48 hours).
+   `heavy_pair` (two of a tissue's top-10-percent days within 48 hours; the days it is
+   judged against are days with an observed load, so days before the step record and
+   days whose steps the ledger filled in at the median are left out).
+   A session is material to a tissue that walks every day only when it adds at least a
+   usual whole day of that tissue's load (`material_share`, 1.0). A five-minute run on a
+   calf that walks 8,000 steps a day is not a return from a layoff, not a loaded-again
+   day and not a jump. Tissues that do not walk keep the plain floor of 5 effective reps.
+   Run on a real record, the rules as first written raised 342 rows in a fortnight, most
+   of them one event said once for each tissue and side. `digest.py` turns rows into
+   statements: one sentence for each rule and day, naming every tissue it covers, with a
+   standing state (the weeks after a return) said once. The MCP tools return statements
+   by default and the rows on request.
+   `activity_jump` compares a session only with sessions counted the same way (from
+   steps or from minutes, and by length alone unless all have a heart rate), and a
+   session marked as no load raises no activity flag.
+   The app export importer leaves out a workout the phone copied from Garmin or Hevy
+   only when the database already holds that session from the log's own import, and
+   replaces only the daily values it brought in itself. A body weight the phone does not
+   hold is not guessed: the load stays unknown, as on the phone.
    Steps also count as tissue dose (`ledger.py`, "walking"): each leg takes half the day's
    steps and every 100 steps on a leg count as one effective rep, mostly on the calf and
    Achilles with small shares for the thigh and hip. The weekly spike sees training and

@@ -35,7 +35,68 @@ public struct SessionOverlap: Identifiable, Equatable, Sendable {
     public var id: String { watch.id + "|" + logged.id }
 }
 
+/// Two sessions with no sets that are probably one: the same game recorded by
+/// the watch and also logged by hand, or read from two sources. While both are
+/// held the load is counted once, from `counted`.
+public struct ActivityOverlap: Identifiable, Equatable, Sendable {
+    /// The one whose load counts: the watch's, else the one with more recorded about it.
+    public let counted: Workout
+    public let other: Workout
+    /// What both count as.
+    public let pattern: String
+    public var id: String { counted.id + "|" + other.id }
+}
+
 extension AppModel {
+    /// Sessions with no sets that count as the same activity and share most of
+    /// their time. Newest first. A pair the person kept as two is not listed,
+    /// and then both count.
+    public var activityOverlaps: [ActivityOverlap] {
+        let sessions = workouts.compactMap { workout -> (workout: Workout, pattern: String)? in
+            guard let pattern = countedPattern(workout) else { return nil }
+            return (workout, pattern)
+        }.sorted { ($0.workout.start, $0.workout.id) < ($1.workout.start, $1.workout.id) }
+        var out: [ActivityOverlap] = [], taken = Set<String>()
+        for (i, a) in sessions.enumerated() where !taken.contains(a.workout.id) {
+            let aEnd = a.workout.end ?? a.workout.start
+            for b in sessions[(i + 1)...] {
+                guard b.workout.start < aEnd else { break }          // in start order: nothing later overlaps
+                guard b.pattern == a.pattern, !taken.contains(b.workout.id) else { continue }
+                let bEnd = b.workout.end ?? b.workout.start
+                let shared = min(aEnd, bEnd).timeIntervalSince(max(a.workout.start, b.workout.start))
+                let shorter = min(aEnd.timeIntervalSince(a.workout.start), bEnd.timeIntervalSince(b.workout.start))
+                // Most of the shorter one inside the other: back-to-back games are two games.
+                guard shorter > 0, shared >= shorter / 2 else { continue }
+                if (a.workout.overlapsKept ?? []).contains(b.workout.id) || (b.workout.overlapsKept ?? []).contains(a.workout.id) { continue }
+                let first = AppModel.richer(a.workout, than: b.workout)
+                out.append(ActivityOverlap(counted: first ? a.workout : b.workout, other: first ? b.workout : a.workout, pattern: a.pattern))
+                taken.insert(first ? b.workout.id : a.workout.id)
+                if !first { break }
+            }
+        }
+        return out.sorted { $0.counted.start > $1.counted.start }
+    }
+
+    /// Whether `a` is the better record of a session than `b`: from the watch,
+    /// then with a step count, then with a heart rate, then the longer, then the earlier id.
+    static func richer(_ a: Workout, than b: Workout) -> Bool {
+        func rank(_ w: Workout) -> (Int, Int, Int, Double) {
+            (isFromWatch(w) ? 1 : 0, w.activity?.steps != nil ? 1 : 0, w.activity?.averageHeartRate != nil ? 1 : 0, w.minutes ?? 0)
+        }
+        let x = rank(a), y = rank(b)
+        return x != y ? x > y : a.id < b.id
+    }
+
+    /// Keeps both sessions of a pair as two: both count, and it is not asked about again.
+    public func keep(_ overlap: ActivityOverlap) {
+        guard var counted = workouts.first(where: { $0.id == overlap.counted.id }) else { return }
+        var kept = counted.overlapsKept ?? []
+        guard !kept.contains(overlap.other.id) else { return }
+        kept.append(overlap.other.id)
+        counted.overlapsKept = kept
+        update(counted)
+    }
+
     /// Sessions this close together are one visit: a watch started a little
     /// before or stopped a little after the log on the phone.
     static let sameVisit: TimeInterval = 15 * 60

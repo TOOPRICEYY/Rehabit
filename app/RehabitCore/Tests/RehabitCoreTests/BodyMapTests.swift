@@ -98,7 +98,7 @@ final class LoadDetailTests: XCTestCase {
         // The week view and the detail agree, and stepping back a week moves both.
         let weeks = model.tissueWeeks()
         XCTAssertEqual(weeks.first { $0.tissue.id == "quads" && $0.side == .left }?.week ?? -1, left.week, accuracy: 1e-9)
-        XCTAssertEqual(left.usualWeek, weeks.first { $0.tissue.id == "quads" && $0.side == .left }!.usualWeek, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(left.usualWeek), try XCTUnwrap(weeks.first { $0.tissue.id == "quads" && $0.side == .left }!.usualWeek), accuracy: 1e-9)
         let lastWeek = model.tissueWeeks(weeksAgo: 1)
         XCTAssertEqual(lastWeek.first { $0.tissue.id == "quads" && $0.side == .left }?.week ?? 0, 0)
         let threeBack = model.tissueDetail("quads", side: .left, weeksAgo: 3)

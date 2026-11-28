@@ -159,6 +159,10 @@ public final class Store {
               day TEXT NOT NULL, metric TEXT NOT NULL, value REAL NOT NULL, source TEXT NOT NULL,
               PRIMARY KEY (day, metric, source))
             """)
+        // When each value last changed, added after the first version: older rows have none.
+        if try !db.run("PRAGMA table_info(daily_metric)").contains(where: { $0["name"]?.string == "updated" }) {
+            try db.run("ALTER TABLE daily_metric ADD COLUMN updated INTEGER")
+        }
         try db.run("CREATE TABLE IF NOT EXISTS setting (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         // Workouts deleted on this device, kept for a while so a slip can be undone.
         // Local only: a tombstone that travels between devices holds an id and a time, nothing more.
@@ -380,14 +384,21 @@ public final class Store {
 
     /// Stores a fresh reading from a watch or phone. A value that is not a
     /// number is skipped: that day stays missing, and the rest of the batch is kept.
-    public func save(_ metrics: [DailyMetric]) throws {
-        try write(metrics, sql: "INSERT OR REPLACE INTO daily_metric(day, metric, value, source) VALUES (?,?,?,?)")
+    /// The time is kept only when the value changed, so reading the same
+    /// number again does not make it look newer than it is.
+    public func save(_ metrics: [DailyMetric], at time: Date = Date()) throws {
+        try write(metrics.map { var m = $0; m.updatedAt = time; return m }, sql: """
+            INSERT INTO daily_metric(day, metric, value, source, updated) VALUES (?,?,?,?,?)
+            ON CONFLICT(day, metric, source) DO UPDATE SET
+              updated = CASE WHEN value = excluded.value THEN updated ELSE excluded.updated END, value = excluded.value
+            """)
     }
 
     private func write(_ metrics: [DailyMetric], sql: String) throws {
         try db.transaction {
             for m in metrics where m.value.isFinite {
-                try db.run(sql, [.text(m.day.description), .text(m.metric), .real(m.value), .text(m.source)])
+                try db.run(sql, [.text(m.day.description), .text(m.metric), .real(m.value), .text(m.source),
+                                 m.updatedAt.map { .integer(Stamp.millis($0)) } ?? .null])
             }
         }
     }
@@ -399,7 +410,8 @@ public final class Store {
         return rows.compactMap { row in
             guard let day = row["day"]?.string.flatMap(Day.init), let name = row["metric"]?.string,
                   let value = row["value"]?.double, let source = row["source"]?.string else { return nil }
-            return DailyMetric(day: day, metric: name, value: value, source: source)
+            return DailyMetric(day: day, metric: name, value: value, source: source,
+                               updatedAt: row["updated"]?.double.map { Stamp.date(Int64($0)) })
         }
     }
 
@@ -565,11 +577,22 @@ public final class Store {
            theirs > (profileUpdatedAt.map(Stamp.millis) ?? Int64.min) {
             try writeProfile(String(decoding: try Store.encoder.encode(other.profile), as: UTF8.self), stamp: theirs)
         }
-        // Two devices can hold different readings for the same day (a step count
-        // read at noon and again at night). The larger is kept on both, so they agree.
-        try write(other.dailyMetrics, sql: """
-            INSERT INTO daily_metric(day, metric, value, source) VALUES (?,?,?,?)
-            ON CONFLICT(day, metric, source) DO UPDATE SET value = MAX(value, excluded.value)
+        // Two devices can hold different readings for the same day. A step count
+        // read at noon and again at night only grows: the larger is kept on both.
+        // Anything else (a body weight typed and corrected, a step weighting
+        // worked out again when heart rate arrived late) is whichever changed
+        // last: an older copy never replaces what is held. Changed in the same
+        // millisecond, or both with no time kept, the larger, so the two agree.
+        try write(other.dailyMetrics.filter { $0.metric == MetricName.steps }, sql: """
+            INSERT INTO daily_metric(day, metric, value, source, updated) VALUES (?,?,?,?,?)
+            ON CONFLICT(day, metric, source) DO UPDATE SET value = MAX(value, excluded.value),
+              updated = MAX(COALESCE(updated, 0), COALESCE(excluded.updated, 0))
+            """)
+        try write(other.dailyMetrics.filter { $0.metric != MetricName.steps }, sql: """
+            INSERT INTO daily_metric(day, metric, value, source, updated) VALUES (?,?,?,?,?)
+            ON CONFLICT(day, metric, source) DO UPDATE SET value = excluded.value, updated = excluded.updated
+              WHERE COALESCE(excluded.updated, 0) > COALESCE(daily_metric.updated, 0)
+                 OR (COALESCE(excluded.updated, 0) = COALESCE(daily_metric.updated, 0) AND excluded.value > daily_metric.value)
             """)
         return changed
     }

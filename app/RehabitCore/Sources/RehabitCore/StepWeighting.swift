@@ -50,16 +50,23 @@ public enum StepWeighting {
                                   settings: StepWeightSettings = StepWeightSettings()) -> [Day: Double] {
         let beats = heartRate.filter { $0.value.isFinite && $0.value > 20 && $0.value < 260 && $0.end >= $0.start }
             .sorted { $0.start < $1.start }
-        let samples = steps.filter { $0.value.isFinite && $0.value > 0 && $0.end >= $0.start }
+        let samples = steps.filter { $0.value.isFinite && $0.value > 0 && $0.end >= $0.start }.sorted { $0.start < $1.start }
         // The heart rate of each step sample, nil when there is none or it is excluded.
+        // Both lists are in time order, so the readings before a sample's reach are
+        // passed once and never looked at again: ninety days of minute samples is
+        // a quarter of a million of each, and starting from the first reading for
+        // every sample took minutes.
         var rated: [(sample: IntervalSample, day: Day, hr: Double?)] = []
+        var from = 0
         for s in samples {
             let mid = s.start.addingTimeInterval(s.end.timeIntervalSince(s.start) / 2)
             let day = Day(mid, in: zone)
             if excluded.contains(where: { $0.contains(mid) }) {
                 rated.append((s, day, nil)); continue
             }
-            rated.append((s, day, StepWeighting.heartRate(during: s, in: beats, settings: settings)))
+            let reach = s.start.addingTimeInterval(-settings.nearbySeconds)
+            while from < beats.count, beats[from].end < reach { from += 1 }
+            rated.append((s, day, StepWeighting.heartRate(during: s, in: beats[from...], settings: settings)))
         }
         // The person's walking heart rate by day, from their own walking samples.
         var walkingByDay: [Day: [Double]] = [:]
@@ -68,9 +75,15 @@ public enum StepWeighting {
         }
         var sums: [Day: (weighted: Double, total: Double)] = [:]
         var walkingCache: [Day: Double?] = [:]
+        var restingCache: [Day: Double?] = [:]
         for r in rated {
             var weight = 1.0
-            if let hr = r.hr, let rest = Ledger.usualRestingHR(restingHR, on: r.day) {
+            let resting: Double? = restingCache[r.day] ?? {
+                let value = Ledger.usualRestingHR(restingHR, on: r.day)
+                restingCache[r.day] = value
+                return value
+            }()
+            if let hr = r.hr, let rest = resting {
                 let walking: Double? = walkingCache[r.day] ?? {
                     let values = (0...28).flatMap { walkingByDay[r.day.adding(-$0)] ?? [] }
                     let w = values.isEmpty ? nil : Ledger.median(values)
@@ -91,7 +104,8 @@ public enum StepWeighting {
 
     /// The time-weighted mean of the readings that overlap a sample, else the
     /// nearest reading within a few minutes, else nil.
-    static func heartRate(during s: IntervalSample, in beats: [IntervalSample], settings: StepWeightSettings) -> Double? {
+    static func heartRate<Beats: Sequence>(during s: IntervalSample, in beats: Beats, settings: StepWeightSettings) -> Double?
+    where Beats.Element == IntervalSample {
         var weighted = 0.0, span = 0.0
         var nearest: (gap: TimeInterval, value: Double)?
         for b in beats {
