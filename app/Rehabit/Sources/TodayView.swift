@@ -186,9 +186,11 @@ private struct DayDot: View {
                     .background(Circle().fill(day.workouts.isEmpty ? Color.clear : Color.accentColor.opacity(0.15)))
                 Text("\(day.day.components.day)")
                     .font(.footnote.monospacedDigit().weight(isToday ? .bold : .regular))
+                    .lineLimit(1).minimumScaleFactor(0.5)
                     .foregroundStyle(isFuture ? .tertiary : .primary)
             }
             .frame(width: 34, height: 34)
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
             HStack(spacing: 2) {
                 if let pain = day.painHigh { Circle().fill(Palette.pain(pain)).frame(width: 6, height: 6) }
                 if day.flares > 0 { Image(systemName: "bolt.fill").font(.system(size: 7)).foregroundStyle(Palette.warning) }

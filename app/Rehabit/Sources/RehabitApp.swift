@@ -146,7 +146,7 @@ struct LiveAccessory: View {
                         let rest = model.rest.map { max(0, Int($0.endsAt.timeIntervalSince(context.date))) }
                         VStack(alignment: .leading, spacing: 0) {
                             Text(active.title == "Workout" ? "Workout in progress" : active.title)
-                                .font(.subheadline.weight(.semibold)).lineLimit(1)
+                                .font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
                             Text(Format.elapsed(context.date.timeIntervalSince(active.start))
                                  + (rest.map { $0 > 0 ? " · Rest \(Format.elapsed(TimeInterval($0)))" : "" } ?? ""))
                                 .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -160,6 +160,7 @@ struct LiveAccessory: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .accessibilityLabel("Resume workout")
         .accessibilityHint("Opens the workout in progress")
         .accessibilityIdentifier("live-accessory")

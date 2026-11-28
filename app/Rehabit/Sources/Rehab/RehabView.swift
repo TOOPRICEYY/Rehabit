@@ -71,6 +71,7 @@ struct RehabView: View {
             .background(Color(.systemGroupedBackground))
             .navigationTitle("Rehab")
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { SettingsButton() }
                 if !active.isEmpty {
                     ToolbarItem(placement: .topBarLeading) { ShareReportMenu(injury: nil) }
                 }

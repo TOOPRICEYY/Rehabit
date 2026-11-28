@@ -75,7 +75,24 @@ struct ActiveWorkoutView: View {
             .onChange(of: model.rest) { _, rest in RestNotice.schedule(rest) }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Discard", role: .destructive) { confirmingDiscard = true }
+                    // Puts the workout away; it stays above the tab bar until finished.
+                    Button {
+                        dismissKeyboard()
+                        model.renameActive(title)
+                        onClose([])
+                    } label: {
+                        Image(systemName: "chevron.down")
+                    }
+                    .accessibilityLabel("Minimise")
+                    .accessibilityHint("The workout keeps going above the tab bar")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button("Discard workout", systemImage: "trash", role: .destructive) { confirmingDiscard = true }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .accessibilityLabel("More")
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Finish") {

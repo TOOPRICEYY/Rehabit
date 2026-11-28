@@ -31,9 +31,10 @@ final class RoutineTests: XCTestCase {
     /// The demo has a workout part way through; it is thrown away so another can start.
     private func discardActive(_ app: XCUIApplication) {
         app.buttons["Resume workout"].firstMatch.tap()
-        let discard = app.navigationBars.buttons["Discard"]
-        XCTAssertTrue(discard.waitForExistence(timeout: 5))
-        discard.tap()
+        let more = app.navigationBars.buttons["More"]
+        XCTAssertTrue(more.waitForExistence(timeout: 5))
+        more.tap()
+        app.buttons["Discard workout"].firstMatch.tap()
         app.buttons["Discard workout"].firstMatch.tap()
         XCTAssertTrue(app.buttons["live-accessory"].waitForNonExistence(timeout: 5))
     }
@@ -119,7 +120,8 @@ final class RoutineTests: XCTestCase {
         shot("20-repeated")
 
         // The same from the history row's swipe action.
-        app.navigationBars.buttons["Discard"].tap()
+        app.navigationBars.buttons["More"].tap()
+        app.buttons["Discard workout"].firstMatch.tap()
         app.buttons["Discard workout"].firstMatch.tap()
         let back = app.navigationBars.buttons["Train"]
         XCTAssertTrue(back.waitForExistence(timeout: 5))

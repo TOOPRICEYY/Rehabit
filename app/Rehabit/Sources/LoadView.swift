@@ -44,6 +44,7 @@ struct LoadView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { readingMenu(reading) }
                 ToolbarItem(placement: .topBarTrailing) { InfoButton(topic: .effectiveReps) }
+                ToolbarItem(placement: .topBarTrailing) { SettingsButton() }
             }
         }
         .sheet(item: $selected) { choice in

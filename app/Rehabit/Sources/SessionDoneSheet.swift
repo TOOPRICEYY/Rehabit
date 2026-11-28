@@ -12,12 +12,15 @@ struct SessionDoneSheet: View {
 
     var body: some View {
         NavigationStack {
-            CheckInsList(header: AnyView(sections), showsEmptyState: false)
+            // Pain first, while it is fresh, then how hard it was.
+            CheckInsList(header: AnyView(summary), footer: AnyView(effortSection), showsEmptyState: false)
                 .navigationTitle("Session done")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Done") {
+                            // A pain number chosen but not saved on its card is kept too.
+                            NotificationCenter.default.post(name: CheckInCard.commitChosen, object: nil)
                             if effort != nil { model.setEffort(effort, for: workout) }
                             dismiss()
                         }
@@ -29,7 +32,7 @@ struct SessionDoneSheet: View {
         .presentationDetents([.large])
     }
 
-    @ViewBuilder private var sections: some View {
+    @ViewBuilder private var summary: some View {
         let sets = model.sets(of: workout).filter { !$0.isBlank }
         let working = sets.filter { !$0.isWarmup }
         let records = sets.flatMap { model.recordsBroken(by: $0) }.count
@@ -43,7 +46,25 @@ struct SessionDoneSheet: View {
                         + (records > 0 ? [("\(records)", records == 1 ? "record" : "records")] : []))
             }
             .padding(.vertical, 4)
+            // Which records, not only how many.
+            ForEach(Array(Set(sets.filter { !model.recordsBroken(by: $0).isEmpty }.map(\.exercise))).sorted(), id: \.self) { exercise in
+                let kinds = Set(sets.filter { $0.exercise == exercise }.flatMap { model.recordsBroken(by: $0) })
+                Label("\(exercise): \(kinds.map(Self.recordName).sorted().joined(separator: ", "))", systemImage: "trophy")
+                    .font(.subheadline)
+            }
         }
+    }
+
+    static func recordName(_ kind: RecordKind) -> String {
+        switch kind {
+        case .heaviestLoad: "heaviest"
+        case .bestE1RM: "best estimated max"
+        case .mostRepsAtLoad: "most reps at a weight"
+        case .longestHoldAtLoad: "longest hold"
+        }
+    }
+
+    @ViewBuilder private var effortSection: some View {
         if model.profile.askEffort {
             Section {
                 EffortWholeChips(value: $effort)

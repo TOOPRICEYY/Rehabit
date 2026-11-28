@@ -130,7 +130,16 @@ struct CheckInCard: View {
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("checkin-card")
+        // A number chosen but not yet saved is kept when the sheet around it is closed with Done.
+        .onReceive(NotificationCenter.default.publisher(for: CheckInCard.commitChosen)) { _ in
+            if let pain, model.checkInRound.contains(where: { $0.check.id == item.check.id }) {
+                model.answer([(check: item.check, pain: pain, type: type, notes: notes)])
+            }
+        }
     }
+
+    /// Posted by a sheet's Done: every card with a number chosen saves it.
+    static let commitChosen = Notification.Name("RehabitCommitChosenCheckIns")
 
     private var sameAsLast: ChipAction? {
         guard let same = item.unchangedValue else { return nil }
@@ -180,6 +189,8 @@ struct CheckInCard: View {
 struct CheckInsList: View {
     @Environment(AppModel.self) private var model
     var header: AnyView? = nil
+    /// Sections below the questions (the Session done sheet's effort).
+    var footer: AnyView? = nil
     /// "No check-ins due", left out where other content fills the screen.
     var showsEmptyState = true
 
@@ -196,6 +207,7 @@ struct CheckInsList: View {
                     Text("How does it feel?")
                 }
             }
+            if let footer { footer }
         }
     }
 }
