@@ -37,7 +37,7 @@ final class RoundOneBatchTwoTests: XCTestCase {
         app.buttons["Skip"].tap()
         XCTAssertTrue(app.staticTexts["Since last set"].waitForExistence(timeout: 3))
         app.navigationBars.buttons["Finish"].tap()
-        let keep = app.buttons["Keep them"]
+        let keep = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Keep them'")).firstMatch
         XCTAssertTrue(keep.waitForExistence(timeout: 3))
         shot("02-finish-prompt")
         keep.tap()

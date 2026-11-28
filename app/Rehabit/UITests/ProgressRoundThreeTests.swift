@@ -71,7 +71,7 @@ final class ProgressRoundThreeTests: XCTestCase {
         let finish = app.navigationBars.buttons["Finish"]
         XCTAssertTrue(finish.waitForExistence(timeout: 5))
         finish.tap()
-        let keep = app.buttons["Keep them"]
+        let keep = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Keep them'")).firstMatch
         if keep.waitForExistence(timeout: 3) { keep.tap() }
         XCTAssertTrue(app.navigationBars["Session done"].waitForExistence(timeout: 10))
         let seven = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Effort 7'")).firstMatch

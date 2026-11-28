@@ -110,12 +110,18 @@ struct ActiveWorkoutView: View {
             } message: {
                 Text("Finishing now would leave the hold unsaved.")
             }
-            .confirmationDialog("\(Format.count(model.unfinishedSets.count, "set")) not marked done", isPresented: $confirmingUnfinished,
-                                titleVisibility: .visible) {
-                Button("Keep them") { finish(removing: false) }
-                Button("Remove them", role: .destructive) { finish(removing: true) }
+            // With nothing marked done, the rows listed are only those laid out from last time
+            // and never changed; once a set is marked, it is every set not marked.
+            .confirmationDialog(model.usesDoneMarks
+                                ? "\(Format.count(model.unfinishedSets.count, "set")) not marked done"
+                                : "\(Format.count(model.unfinishedSets.count, "set")) laid out and not changed",
+                                isPresented: $confirmingUnfinished, titleVisibility: .visible) {
+                Button(model.usesDoneMarks ? "Keep them" : "Keep them as last time") { finish(removing: false) }
+                Button(model.usesDoneMarks ? "Remove them" : "Leave them out", role: .destructive) { finish(removing: true) }
             } message: {
-                Text("Sets not ticked done, warm-ups included, can be kept as they are or left out of this workout. Sets with nothing entered are dropped either way.")
+                if model.usesDoneMarks {
+                    Text("Rows laid out from last time and never touched are left out either way.")
+                }
             }
             .confirmationDialog("Discard this workout?", isPresented: $confirmingDiscard) {
                 Button("Discard workout", role: .destructive) {

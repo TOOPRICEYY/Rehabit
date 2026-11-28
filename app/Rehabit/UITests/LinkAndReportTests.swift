@@ -152,7 +152,7 @@ final class LinkAndReportTests: XCTestCase {
         app.launch()
         app.buttons["Resume workout"].tap()
         app.navigationBars.buttons["Finish"].tap()
-        let keep = app.buttons["Keep them"]
+        let keep = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Keep them'")).firstMatch
         if keep.waitForExistence(timeout: 3) { keep.tap() }
         let half = app.buttons["Pain 0.5"].firstMatch
         XCTAssertTrue(app.navigationBars["Session done"].waitForExistence(timeout: 6))

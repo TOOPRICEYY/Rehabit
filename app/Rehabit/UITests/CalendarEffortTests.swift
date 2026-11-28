@@ -42,7 +42,7 @@ final class CalendarEffortTests: XCTestCase {
         let finish = app.navigationBars.buttons["Finish"]
         XCTAssertTrue(finish.waitForExistence(timeout: 5))
         finish.tap()
-        let keep = app.buttons["Keep them"]
+        let keep = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Keep them'")).firstMatch
         if keep.waitForExistence(timeout: 15) { keep.tap() }
     }
 
