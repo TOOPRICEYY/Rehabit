@@ -114,6 +114,11 @@ private struct CalendarLegendButton: View {
                     Image(systemName: "bolt.fill").foregroundStyle(.orange).frame(width: 24)
                     Text("A flare-up")
                 }
+                HStack(spacing: 8) {
+                    RoundedRectangle(cornerRadius: 5).fill(Color.accentColor.opacity(0.25)).frame(width: 20, height: 16)
+                        .frame(width: 24)
+                    Text("Shaded by how hard the session was")
+                }
             }
             .font(.subheadline)
             .padding(16)
@@ -237,6 +242,13 @@ private struct DayCell: View {
                 .frame(minHeight: 14)
             }
             .frame(maxWidth: .infinity, minHeight: height)
+            .background {
+                // Tinted by the day's hardest session: stronger for a harder one.
+                if let effort = day.effort {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.accentColor.opacity(0.06 + min(max(effort, 0), 10) / 10 * 0.24))
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -253,6 +265,7 @@ private struct DayCell: View {
     private var label: String {
         var parts: [String] = []
         if !day.workouts.isEmpty { parts.append(Format.count(day.workouts.count, "session")) }
+        if let effort = day.effort { parts.append("effort \(Format.number(effort))") }
         if let pain = day.painHigh { parts.append("pain \(Format.number(pain))") }
         let worst = day.flareHigh.map { " up to \(Format.number($0))" } ?? ""
         if day.flares == 1 { parts.append("flare-up\(worst)") } else if day.flares > 1 { parts.append("\(day.flares) flare-ups\(worst)") }
