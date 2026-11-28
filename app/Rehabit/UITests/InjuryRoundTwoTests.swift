@@ -99,8 +99,11 @@ final class InjuryRoundTwoTests: XCTestCase {
         XCTAssertTrue(quad.waitForExistence(timeout: 3))
         quad.tap()
         sleep(1)
+        let load = app.buttons["Load and symmetry"]
+        app.scrollClear(load)
+        load.tap()
         let weight = app.buttons["Weight moved"]
-        for _ in 0..<4 where !weight.isHittable { app.swipeUp() }
+        app.scrollClear(weight)
         sleep(1)
         shot("10-chart-effective-reps")
         weight.tap()
@@ -111,9 +114,10 @@ final class InjuryRoundTwoTests: XCTestCase {
         sleep(1)
         shot("12-chart-12-weeks")
 
-        let report = app.buttons["Report for your therapist"]
-        for _ in 0..<3 where !report.isHittable { app.swipeUp() }
-        report.tap()
+        app.navigationBars.buttons["Share report"].tap()
+        let preview = app.buttons["Preview report"]
+        XCTAssertTrue(preview.waitForExistence(timeout: 3))
+        preview.tap()
         let twelve = app.buttons["12 weeks"].firstMatch
         XCTAssertTrue(twelve.waitForExistence(timeout: 3))
         twelve.tap()

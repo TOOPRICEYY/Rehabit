@@ -24,9 +24,8 @@ final class InjuryPlanTests: XCTestCase {
     }
 
     private func reveal(_ element: XCUIElement, in app: XCUIApplication, up: Bool = true) {
-        for _ in 0..<8 where !(element.exists && element.isHittable) {
-            if up { app.swipeUp() } else { app.swipeDown() }
-        }
+        if up { app.scrollClear(element); return }
+        for _ in 0..<8 where !(element.exists && element.isHittable) { app.swipeDown() }
     }
 
     /// The pain chip on the sheet in front: the sheet behind has the same chips.
@@ -49,7 +48,7 @@ final class InjuryPlanTests: XCTestCase {
     func testAddPlanAndTickMilestone() {
         let app = launch()
         openQuad(app)
-        let empty = app.staticTexts["No plan yet. Add the limits and milestones you or your therapist set."]
+        let empty = app.staticTexts["No plan yet"]
         reveal(empty, in: app)
         XCTAssertTrue(empty.exists, "the empty plan says what to add")
         shot("01-no-plan")
@@ -89,7 +88,7 @@ final class InjuryPlanTests: XCTestCase {
         let two = chip("Pain 2", in: app)
         reveal(two, in: app)
         two.tap()
-        XCTAssertTrue(app.staticTexts["2 or less. A set with no pain recorded does not count."].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.staticTexts["2 or less, and recorded on the set"].waitForExistence(timeout: 2))
         shot("04-milestone-exercise")
         app.navigationBars.buttons["Done"].tap()
 
@@ -109,9 +108,10 @@ final class InjuryPlanTests: XCTestCase {
         app.navigationBars.buttons["Save"].tap()
 
         // Back on the injury: the plan, sessions against the limits, milestones.
-        let limits = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'no higher than 3'")).firstMatch
+        let limits = app.staticTexts["Pain ≤ 3 during"]
         reveal(limits, in: app)
-        XCTAssertTrue(limits.exists, "the limits are shown in words")
+        XCTAssertTrue(limits.exists, "the limits are shown as tokens")
+        XCTAssertTrue(app.staticTexts["Settled in 24 h"].exists)
         XCTAssertTrue(any(app, containing: "My physical therapist").exists)
         shot("07-plan-section")
         let rows = app.descendants(matching: .any).matching(identifier: "rule-check")

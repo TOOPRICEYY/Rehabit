@@ -23,7 +23,7 @@ struct TodayView: View {
                     } else {
                         if !today.workoutInProgress { upNext(today) }
                         checkIns(today)
-                        ForEach(today.plans) { PlanCard(glance: $0) }
+                        ForEach(today.plans) { TodayPlanCard(glance: $0) }
                         WatchCard(lines: today.tissueLines, recovery: today.recovery, hasLoad: !today.tissues.isEmpty || !model.workouts.isEmpty)
                         attention(today)
                         thisWeek
@@ -219,7 +219,7 @@ private struct DayDot: View {
 // MARK: - Plan card
 
 /// An injury's plan at a glance: its limits, the next milestone and the next visit.
-struct PlanCard: View {
+struct TodayPlanCard: View {
     let glance: PlanGlance
 
     var body: some View {

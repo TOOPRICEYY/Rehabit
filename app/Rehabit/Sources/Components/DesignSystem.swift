@@ -7,7 +7,7 @@ import SwiftUI
 enum Palette {
     /// An injury: the bandage, the injured outline on the map, plan cards. Purple, so
     /// it is never confused with high load (orange).
-    static let injury = Color.purple
+    static let injury = Color.indigo
     static let success = Color.green
     static let warning = Color.orange
     /// Load against usual: blue below, grey around usual, amber then deep orange above.

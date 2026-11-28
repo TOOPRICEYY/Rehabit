@@ -24,19 +24,19 @@ final class RoundOneTests: XCTestCase {
 
     func testCheckInRoundAndLogPain() {
         let app = launch()
-        app.tabBars.buttons["Today"].tap()
+        app.openTab("Rehab")
         sleep(1)
         shot("01-round")
         let two = app.buttons["Pain 2"].firstMatch
         if two.waitForExistence(timeout: 3) {
             two.tap()
             shot("02-picked")
-            app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Save'")).firstMatch.tap()
+            app.buttons["checkin-save"].firstMatch.tap()
             sleep(1)
             shot("03-saved")
         }
-        app.navigationBars.buttons["Log pain now"].tap()
-        XCTAssertTrue(app.navigationBars["Log pain now"].waitForExistence(timeout: 3))
+        app.buttons["Log pain"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Log pain"].waitForExistence(timeout: 3))
         app.buttons["Pain 3"].firstMatch.tap()
         let context = app.textFields.firstMatch
         context.tap()
@@ -49,7 +49,7 @@ final class RoundOneTests: XCTestCase {
 
     func testProgressScreens() {
         let app = launch()
-        app.tabBars.buttons["Train"].tap()
+        app.openTab("Train")
         sleep(1)
         shot("10-week")
         app.buttons["Exercises"].tap()
@@ -63,15 +63,18 @@ final class RoundOneTests: XCTestCase {
         sleep(1)
         shot("13-history-more")
 
-        app.tabBars.buttons["Rehab"].tap()
+        app.openTab("Rehab")
         let quad = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Left quad strain'")).firstMatch
         if quad.waitForExistence(timeout: 3) { quad.tap() }
         sleep(1)
+        let load = app.buttons["Load and symmetry"]
+        app.scrollClear(load)
+        load.tap()
         app.swipeUp()
         sleep(1)
         shot("14-injury-left-right")
 
-        app.tabBars.buttons["Train"].tap()
+        app.openTab("Train")
         app.navigationBars.buttons.firstMatch.tap()
         let lowerA = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Lower A'")).firstMatch
         if lowerA.waitForExistence(timeout: 3) { lowerA.tap() }
@@ -81,7 +84,7 @@ final class RoundOneTests: XCTestCase {
 
     func testInjuryChartAndReport() {
         let app = launch()
-        app.tabBars.buttons["Rehab"].tap()
+        app.openTab("Rehab")
         let quad = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Left quad strain'")).firstMatch
         XCTAssertTrue(quad.waitForExistence(timeout: 3))
         quad.tap()
@@ -89,10 +92,11 @@ final class RoundOneTests: XCTestCase {
         shot("20-injury-top")
         app.swipeUp()
         sleep(1)
-        shot("21-load-and-pain")
-        let report = app.buttons["Report for your therapist"]
-        if !report.isHittable { app.swipeUp() }
-        report.tap()
+        shot("21-plan-and-more")
+        app.navigationBars.buttons["Share report"].tap()
+        let preview = app.buttons["Preview report"]
+        XCTAssertTrue(preview.waitForExistence(timeout: 3))
+        preview.tap()
         sleep(1)
         shot("22-report")
         app.swipeUp()
