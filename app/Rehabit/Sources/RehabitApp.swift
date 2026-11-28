@@ -12,6 +12,10 @@ struct RehabitApp: App {
         WindowGroup {
             if let model {
                 RootView().environment(model)
+                    #if DEBUG
+                    // Screenshots in dark mode: the simulator's own setting is not always honoured in tests.
+                    .preferredColorScheme(ProcessInfo.processInfo.arguments.contains("-demo-dark") ? .dark : nil)
+                    #endif
             } else {
                 ContentUnavailableView("Storage could not be opened", systemImage: "exclamationmark.triangle",
                                        description: Text("Rehabit could not open its database on this device."))
