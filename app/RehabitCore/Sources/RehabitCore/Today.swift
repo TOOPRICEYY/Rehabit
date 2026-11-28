@@ -58,7 +58,8 @@ public struct TissueWeekNote: Identifiable, Equatable, Sendable {
     public let week: TissueWeek
     public let isInjured: Bool
     /// Above or below what this tissue's own weeks have been over the last
-    /// year. Nil when it is neither, or there is too little history to tell.
+    /// year. Nil when it is neither. With too few weeks for a range of its
+    /// own, above only at twice its usual week, and then `ownLimit` is nil.
     public let reading: Reading?
     /// The ratio that only one in twenty of its own earlier weeks went beyond.
     public let ownLimit: Double?
@@ -95,6 +96,11 @@ public struct WeekLimitSettings: Sendable {
     public var lagDays = 14             // the last fortnight is left out, so a bad stretch is not judged against itself
     public var minValues = 30           // earlier weeks needed before anything is said
     public var floor = 1.2              // and at least this far from the usual week, either way
+    // A tissue with too few weeks for a range of its own is said to be above
+    // only at twice its usual week (the top of the body map's scale), with at
+    // least two loaded days' worth in the week.
+    public var youngRatio = 2.0
+    public var youngMinWeek = 10.0
     public init() {}
 }
 
@@ -151,7 +157,7 @@ extension AppModel {
 
     /// Whether a finished session begun from a routine was done on a day.
     private func sessions(of routine: Routine, on day: Day) -> Bool {
-        workouts.contains { $0.routineID == routine.id && $0.startDay == day }
+        workouts.contains { $0.startDay == day && isSession($0, of: routine) }
     }
 
     /// One injury's plan at a glance. Nil for an injury with no plan.
@@ -160,7 +166,7 @@ extension AppModel {
         let today = Day(now(), in: zone)
         let all = milestones(for: injury)
         let routine = plan.routineID.flatMap { id in routines.first { $0.id == id } }
-        let done = routine.map { r in workouts.filter { $0.routineID == r.id && (0..<7).contains(today.days(since: $0.startDay)) }.count }
+        let done = routine.map { r in workouts.filter { (0..<7).contains(today.days(since: $0.startDay)) && isSession($0, of: r) }.count }
         return PlanGlance(injury: injury, limits: ruleShort(for: injury), lastSession: ruleChecks(for: injury).first,
                           summary: ruleSummary(for: injury), nextMilestone: all.first { !$0.isReached },
                           milestonesReached: all.filter(\.isReached).count, milestones: all.count,
@@ -235,6 +241,8 @@ extension AppModel {
             if let ratio = week.ratio, let own = limits[week.id] {
                 if ratio > own.high, ratio > floor { reading = .above; limit = own.high }
                 else if ratio < own.low, ratio < 1 / floor { reading = .below; limit = own.low }
+            } else if let ratio = week.ratio, ratio >= AppModel.weekLimits.youngRatio, week.week >= AppModel.weekLimits.youngMinWeek {
+                reading = .above           // no range of its own yet: `ownLimit` stays nil
             }
             if hurt || reading != nil { out.append(TissueWeekNote(week: week, isInjured: hurt, reading: reading, ownLimit: limit)) }
         }
@@ -269,8 +277,9 @@ extension AppModel {
             return times(low) == times(high) ? "\(times(high)) a usual week" : "\(times(low)) to \(times(high)) a usual week"
         }
         func said(_ note: TissueWeekNote) -> String {
-            let range = note.reading.map { $0 == .above ? "above its own usual range, " : "below its own usual range, " } ?? ""
-            if let ratio = note.week.ratio { return range + "\(times(ratio)) a usual week" }
+            let young = note.reading != nil && note.ownLimit == nil
+            let range = young ? "" : note.reading.map { $0 == .above ? "above its own usual range, " : "below its own usual range, " } ?? ""
+            if let ratio = note.week.ratio { return range + "\(times(ratio)) a usual week" + (young ? " (too few weeks yet for a range of its own)" : "") }
             if note.week.isNew { return "loaded this week after four weeks of none" }
             return note.week.usualWeek == nil ? "no usual week to compare with yet" : "no load this week or in the four before"
         }
@@ -290,18 +299,19 @@ extension AppModel {
             }
         }
         // The rest: by reading, then region.
-        struct Key: Hashable { let reading: TissueWeekNote.Reading; let region: String }
+        struct Key: Hashable { let reading: TissueWeekNote.Reading; let region: String; let young: Bool }
         var groups: [Key: [TissueWeekNote]] = [:], keys: [Key] = []
         for note in notes where !note.isInjured {
             guard let reading = note.reading else { continue }
-            let key = Key(reading: reading, region: note.week.tissue.region)
+            let key = Key(reading: reading, region: note.week.tissue.region, young: note.ownLimit == nil)
             if groups[key] == nil { keys.append(key) }
             groups[key, default: []].append(note)
         }
         for key in keys {
             let group = groups[key] ?? []
             let many = Set(group.map(\.week.tissue.id)).count > 1 || Set(group.map(\.week.side)).count > 1
-            let range = "\(key.reading == .above ? "above" : "below") \(many ? "their" : "its") own usual range"
+            let range = key.young ? "well above \(many ? "their" : "its") usual week (too few weeks yet for a range of \(many ? "their" : "its") own)"
+                : "\(key.reading == .above ? "above" : "below") \(many ? "their" : "its") own usual range"
             let amount = ratios(group).map { ", \($0)" } ?? ""
             lines.append(TissueLine(notes: group, isInjured: false, reading: key.reading,
                                     sentence: "\(names(group)) (\(sides(group))): \(range)\(amount)."))

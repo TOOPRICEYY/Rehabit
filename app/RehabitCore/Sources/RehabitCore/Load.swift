@@ -60,8 +60,10 @@ extension AppModel {
         if let active { existing.insert(active.id) }
         // In the workout in progress, once any set has been marked done, the sets
         // only planned so far are not load yet. With nothing marked, all count.
-        let ticking = usesDoneMarks
-        let built = allSets.filter { existing.contains($0.workoutID) && !(ticking && $0.workoutID == active?.id && !$0.isDone) }
+        let ticked = activeSets.contains { $0.isDone }
+        let built = allSets.filter { set in
+            existing.contains(set.workoutID) && !(set.workoutID == active?.id && !set.isDone && (set.planned == true || ticked))
+        }
             .map { (id: $0.id, set: ledger.ledgerSet($0, profile: profile(on: $0.workoutDay))) }
         history = built
         return built

@@ -189,7 +189,8 @@ extension AppModel {
     /// workout. An exercise done before comes with as many working rounds as
     /// its last session had, each starting from the same set of that session.
     /// The rounds after the first are a plan until touched or ticked: left
-    /// alone, they are not kept when the workout is finished.
+    /// alone, they are among the `unfinishedSets` the person is asked about at
+    /// the end, and are not kept by someone who marks their sets done.
     @discardableResult
     public func addExercise(_ exercise: CatalogueExercise, mode: SideMode) -> [WorkoutSet] {
         let existing = block(exercise.name)

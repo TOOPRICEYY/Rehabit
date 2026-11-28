@@ -334,9 +334,9 @@ public final class AppModel {
         let others = ledgerHistory().filter { $0.id != set.id }.map(\.set)
         let step = loadStep(for: set.exercise, unit: set.loadUnit) * set.loadUnit.kilograms
         // The sets of this exercise and side already done in the same workout.
-        let ticking = set.workoutID == active?.id && usesDoneMarks
+        let live = set.workoutID == active?.id
         let today = allSets.filter { $0.workoutID == set.workoutID && $0.id != set.id && $0.position < set.position
-            && $0.side == set.side && AppModel.normal($0.exercise) == AppModel.normal(set.exercise) && (!ticking || $0.isDone) }
+            && $0.side == set.side && AppModel.normal($0.exercise) == AppModel.normal(set.exercise) && !(live && isPending($0)) }
             .compactMap { ledger.ledgerSet($0, profile: profile(on: $0.workoutDay)).loadKg }.max()
         return advisor.advice(for: ledger.ledgerSet(set, profile: profile(on: set.workoutDay)), history: others,
                               injuries: injuries, stepKg: step, earlierTodayKg: today)
@@ -349,9 +349,14 @@ public final class AppModel {
         if removingUnfinished { for set in unfinishedSets { removeSet(id: set.id) } }
         // Rows added and never filled in were not done: they are not kept.
         for set in activeSets where set.isBlank { removeSet(id: set.id) }
-        // Nor is a row a routine laid out that was never touched or ticked: it
-        // holds last time's numbers, and keeping it would log work not done.
-        for set in activeSets where set.planned == true && !set.isDone { removeSet(id: set.id) }
+        // Nor, for someone marking their sets, is a row laid out from a routine or
+        // from last session and never touched or marked: it holds last time's
+        // numbers, and keeping it would log work not done. With nothing marked at
+        // all, the marks say nothing: the person was asked about those rows
+        // (`unfinishedSets`), and the ones they chose to keep are kept.
+        if activeSets.contains(where: \.isDone) {
+            for set in activeSets where set.planned == true && !set.isDone { removeSet(id: set.id) }
+        }
         pruneSupersets()
         for var set in activeSets where set.planned != nil { set.planned = nil; update(set) }
         guard var workout = active else { return [] }
@@ -366,6 +371,8 @@ public final class AppModel {
         workout.updatedAt = end
         // Never named: named for what was done, so a list of sessions is not a list of "Workout".
         if workout.title == "Workout" { workout.title = AppModel.title(for: activeSets) }
+        // Begun by repeating a session or by hand, with the exercises of a routine: a session of that routine.
+        if workout.routineID == nil { workout.routineID = routines.first { isSession(workout, of: $0) }?.id }
         let created = newChecks(for: workout, sets: activeSets, end: end)
         attempt {
             try store.save(workout)
