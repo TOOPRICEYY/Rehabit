@@ -57,6 +57,8 @@ class Thresholds:
     activity_jump: float = 1.5         # one activity's load against its 28-day typical session
     material_share: float = 1.0        # a session counts on a tissue that walks daily when it adds
                                        # at least this share of the tissue's usual whole day
+    return_share: float = 0.5          # ... and a return to training after three weeks with none
+                                       # is said from this share: the gap already makes it rare
 
 
 def _insert(con, day, kind, scope_type, scope, detail, side=None, value=None,
@@ -133,14 +135,28 @@ def _usual_day(con) -> dict[tuple[str, str, date], tuple[float, float]]:
             for r in con.execute("SELECT day, tissue_id, side, chronic, walking_chronic FROM tissue_load_day")}
 
 
-def _material(dose: float, usual: tuple[float, float] | None, t: Thresholds) -> bool:
+def _walks(usual: tuple[float, float] | None, t: Thresholds) -> bool:
+    """Whether walking is a real part of this tissue's usual day: at least the
+    least that counts as loaded. One step count from last spring leaves a trace
+    above zero for a year, and that is not a tissue that walks."""
+    return (usual or (0.0, 0.0))[1] >= t.density_min_dose
+
+
+def _material(dose: float, usual: tuple[float, float] | None, t: Thresholds, share: float | None = None) -> bool:
     """A dose worth a statement about a session: at least the least that counts
-    as loaded, and, on a tissue that walking loads every day, at least a usual
-    whole day on top of that day. Six effective reps from a short run on a calf
-    that walks forty a day is not a return and not a jump. A tissue that does not
-    walk is judged by the floor alone."""
-    whole, walking = usual or (0.0, 0.0)
-    return dose >= max(t.density_min_dose, whole * t.material_share if walking > 0 else 0.0)
+    as loaded, and, on a tissue that walking loads every day, at least a share
+    of its usual whole day on top of that day (`material_share` unless another
+    is given). Six effective reps from a short run on a calf that walks forty a
+    day is not a return and not a jump. A tissue that does not walk is judged
+    by the floor alone."""
+    share = t.material_share if share is None else share
+    return dose >= max(t.density_min_dose, (usual or (0.0, 0.0))[0] * share if _walks(usual, t) else 0.0)
+
+
+def _n(reps: float) -> str:
+    """Effective reps as said in a detail: small numbers keep a decimal, so that
+    two of them still show the ratio they are quoted with."""
+    return f"{reps:.0f}" if reps >= 10 else f"{reps:.1f}"
 
 
 def _activity_jump_flags(con, t: Thresholds, settings: Settings) -> None:
@@ -174,15 +190,20 @@ def _activity_jump_flags(con, t: Thresholds, settings: Settings) -> None:
                 continue
             against = (f"the typical one of the {len(alike)} in the 28 days before" if len(alike) > 1
                        else "the one other in the 28 days before")
-            how = "" if rated or not rec["rated"] else ", by length alone as not all have a heart rate"
             for tissue, share in primes:
                 for side in ("left", "right"):
                     if not _material(rec["effective_reps"] * share, usual.get((tissue, side, d - timedelta(days=1))), t):
                         continue
+                    # The session is said in the effective reps the ledger gave it. Where
+                    # it was compared by length alone, the lengths compared are said too.
+                    said = f"{tissue} ({side}): {name} session of {_n(rec['effective_reps'] * share)} effective reps"
+                    if rated or not rec["rated"]:
+                        said += f", {reps / typical:.1f} times {against} ({_n(typical * share)})"
+                    else:
+                        said += (f"; by length alone, as not all have a heart rate, {reps / typical:.1f} times"
+                                 f" {against} ({_n(reps * share)} against {_n(typical * share)})")
                     _insert(con, d, "activity_jump", "tissue", tissue, side=side, exercise_id=pattern,
-                            value=round(reps / typical, 2), threshold=t.activity_jump,
-                            detail=f"{tissue} ({side}): {name} session of {reps * share:.0f} effective reps,"
-                                   f" {reps / typical:.1f} times {against} ({typical * share:.0f}){how}")
+                            value=round(reps / typical, 2), threshold=t.activity_jump, detail=said)
 
 
 def _tissue_flags(con, t: Thresholds) -> None:
@@ -191,6 +212,7 @@ def _tissue_flags(con, t: Thresholds) -> None:
     # and on a tissue that walks only training that is material (`_material`).
     series: dict[tuple[str, str], dict[date, float]] = defaultdict(dict)
     trained: dict[tuple[str, str], dict[date, float]] = defaultdict(dict)
+    sessions: dict[tuple[str, str], dict[date, float]] = defaultdict(dict)
     observed: dict[tuple[str, str], dict[date, float]] = defaultdict(dict)
     usual = _usual_day(con)
     counted = set(daily_steps(con))        # days with a step reading; the ledger fills the rest
@@ -201,35 +223,47 @@ def _tissue_flags(con, t: Thresholds) -> None:
         if dose > 0 or (r["walking_dose"] > 0 and d in counted):
             observed[key][d] = r["dose"]
         trained[key][d] = dose if _material(dose, usual.get((*key, d - timedelta(days=1))), t) else 0.0
+        sessions[key][d] = dose
     for (tissue, side), by_day in series.items():
         _heavy_pairs(con, t, tissue, side, observed[(tissue, side)])
-        training = trained[(tissue, side)]
+        training, any_training = trained[(tissue, side)], sessions[(tissue, side)]
         days = sorted(by_day)
         loaded_set = {d for d in days if training[d] > 0}
         any_load = [d for d in days if by_day[d] > 0]
         first_load = any_load[0] if any_load else None
-        last_loaded = re_entered = None
+        last_trained = returning = re_entered = None
         own = _Own(t)
         for d in any_load:
             dose = training[d]
-            # Re-entry: nothing for three weeks, then load. The weeks after it are
+            # Re-entry: no training for three weeks, then training. Any session of
+            # at least the floor ends the three weeks, so a tissue trained lightly
+            # every few days is never "back". The return is said on the first
+            # session worth saying it about (`return_share` on a tissue that
+            # walks), which may come a few sessions in. The weeks after it are
             # flagged too, because tissue adapts more slowly than a routine settles.
-            if dose <= 0:
-                pass
-            elif last_loaded and (d - last_loaded).days >= t.re_entry_days:
-                re_entered = d
-                gap = (d - last_loaded).days
-                walks = (usual.get((tissue, side, d - timedelta(days=1))) or (0.0, 0.0))[1] > 0
-                what = (f"trained beyond its usual day for the first time in {gap} days" if walks
-                        else f"loaded after {gap} days with none")
-                _insert(con, d, "re_entry", "tissue", tissue, side=side,
-                        value=gap, threshold=t.re_entry_days, detail=f"{tissue} ({side}) {what}")
-            elif re_entered and (d - re_entered).days <= t.re_entry_period_days:
-                _insert(con, d, "re_entry_period", "tissue", tissue, side=side,
-                        value=(d - re_entered).days, threshold=t.re_entry_period_days,
-                        detail=f"{tissue} ({side}) is {_days((d - re_entered).days)} into a return from a layoff")
-            if dose > 0:
-                last_loaded = d
+            some = any_training[d]
+            if some >= t.density_min_dose:
+                before = usual.get((tissue, side, d - timedelta(days=1)))
+                if last_trained and (d - last_trained).days >= t.re_entry_days:
+                    returning = (d, last_trained)
+                if returning and (d - returning[0]).days > t.re_entry_period_days:
+                    returning = None
+                if returning and _material(some, before, t, t.return_share):
+                    re_entered, gap, returning = d, (d - returning[1]).days, None
+                    if not _walks(before, t):
+                        what = f"loaded after {gap} days with none"
+                    elif some >= before[0]:
+                        what = f"trained beyond its usual day for the first time in {gap} days"
+                    else:
+                        what = (f"trained for the first time in {gap} days: {_n(some)} effective reps"
+                                f" on a usual day of {_n(before[0])}")
+                    _insert(con, d, "re_entry", "tissue", tissue, side=side,
+                            value=gap, threshold=t.re_entry_days, detail=f"{tissue} ({side}) {what}")
+                elif dose > 0 and re_entered and (d - re_entered).days <= t.re_entry_period_days:
+                    _insert(con, d, "re_entry_period", "tissue", tissue, side=side,
+                            value=(d - re_entered).days, threshold=t.re_entry_period_days,
+                            detail=f"{tissue} ({side}) is {_days((d - re_entered).days)} into a return from a layoff")
+                last_trained = d
             # Spike: this week against the mean of the four weeks before it. The
             # earlier weeks exclude the current one, which avoids the built-in
             # correlation of the classic acute:chronic ratio.
@@ -309,12 +343,14 @@ def _exercise_flags(con, t: Thresholds, settings: Settings) -> None:
 def _activity_flags(con, t: Thresholds) -> None:
     by_type: dict[str, list[tuple[date, float]]] = defaultdict(list)
     for r in con.execute(
-        "SELECT day, activity_type, minutes FROM session"
-        " WHERE kind != 'gym' AND activity_type IS NOT NULL"
+        # What the person said a recording was stands for its type where the
+        # watch gave none: the ledger loads it as that, so the rules see it too.
+        "SELECT day, COALESCE(activity_type, counts_as) AS activity, minutes FROM session"
+        " WHERE kind != 'gym' AND COALESCE(activity_type, counts_as) IS NOT NULL"
         # A recording the person marked as no load (a sauna filed as cardio) is no activity.
         " AND (counts_as IS NULL OR counts_as != 'none') ORDER BY start"
     ):
-        by_type[r["activity_type"]].append((_d(r["day"]), r["minutes"] or 0.0))
+        by_type[r["activity"]].append((_d(r["day"]), r["minutes"] or 0.0))
     # The record of activities starts with the first one of any type, which may be
     # years after the first gym log.
     span = con.execute("SELECT MIN(day) FROM session WHERE kind != 'gym'").fetchone()[0]
@@ -415,7 +451,7 @@ def _recovery_flags(con, t: Thresholds) -> None:
     own = _Own(t, high=False)
     for d in sorted(hrv):
         got = _recent_and_baseline(hrv, d, t)
-        if not got:
+        if not got or got[1] <= 0:
             continue
         ratio = got[0] / got[1]
         cut = own.unusual(d, ratio)
@@ -455,7 +491,8 @@ def _recovery_flags(con, t: Thresholds) -> None:
 
 
 def _step_flags(con, t: Thresholds) -> None:
-    steps = _metric(con, "steps", largest=True)
+    # A count of nothing is a phone left at home or a watch not worn, not a day of rest.
+    steps = {d: v for d, v in _metric(con, "steps", largest=True).items() if v > 0}
     own = _Own(t)
     for d in sorted(steps):
         got = _recent_and_baseline(steps, d, t)

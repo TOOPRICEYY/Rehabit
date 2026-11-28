@@ -114,16 +114,32 @@ def test_an_activity_jump_names_the_tissues_own_numbers(con):
                           " 2.5 times the one other in the 28 days before (20)")
 
 
-def test_the_material_share_is_a_threshold_the_replay_can_move(con):
+def test_the_share_that_makes_a_return_is_a_threshold_the_replay_can_move(con):
     for i in range(100):
         steps(con, DAY - timedelta(days=i), 8000)
     activity(con, DAY - timedelta(days=60), "running", 60)
-    activity(con, DAY, "running", 10)                             # 24 effective reps on a usual 40
+    activity(con, DAY, "running", 7)                              # 17 effective reps on a usual 40
     ledger.compute(con)
     flags.compute(con)
     assert found(con, "re_entry", "calf") == []
-    flags.compute(con, flags.Thresholds(material_share=0.5))
-    assert [d for d, _ in found(con, "re_entry", "calf")] == [DAY.isoformat()]
+    flags.compute(con, flags.Thresholds(return_share=0.3))
+    hits = found(con, "re_entry", "calf")
+    assert [d for d, _ in hits] == [DAY.isoformat()]
+    assert hits[0][1] == ("calf (right) trained for the first time in 60 days:"
+                          " 17 effective reps on a usual day of 40")
+
+
+def test_light_sessions_every_few_days_end_the_three_weeks(con):
+    """Calf work under the usual day, twice a week, then a hard session: the calf
+    was never three weeks without training, so nothing came back."""
+    for i in range(120):
+        steps(con, DAY - timedelta(days=i), 8000)
+    activity(con, DAY - timedelta(days=70), "running", 60)
+    for k in range(1, 20):
+        activity(con, DAY - timedelta(days=70 - 3 * k), "running", 5, n=k)
+    activity(con, DAY, "running", 60, n=30)
+    run(con)
+    assert found(con, "re_entry", "calf") == []
 
 
 @pytest.mark.parametrize("name", ["Pickle", "pickle", "Pickle ball", "Pickleball", "Thursday pickle"])
