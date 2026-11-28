@@ -16,7 +16,7 @@ from collections import defaultdict
 # rule was about, where there is one.
 _TISSUE_RULES = {
     "spike": "Week well above the mean of the previous four",
-    "re_entry": "Back under load after three weeks or more without",
+    "re_entry": "Trained again after three weeks or more with no training",
     "re_entry_period": "Within six weeks of a return to load",
     "density": "Loaded again within 48 hours",
     "density_cluster": "Loaded on most of the last nine days",
@@ -25,8 +25,9 @@ _TISSUE_RULES = {
     "compensation": "Carrying more than at the onset of an injury on the other side",
 }
 # Rules that describe a standing state, not an event: one statement for the
-# range, dated at the last day the state was seen, not one for every day.
-_STATES = {"re_entry_period"}
+# range, dated at the last day the state was seen, not one for every day. Three
+# gym days and a game each week are "most of the last nine days" every week.
+_STATES = {"re_entry_period", "density_cluster"}
 _UNITS = {"spike": "x", "re_entry": " days", "re_entry_period": " days in", "activity_jump": "x"}
 
 

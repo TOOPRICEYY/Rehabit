@@ -135,12 +135,54 @@ public struct Library: Codable, Sendable {
 
     public func tissue(_ id: String) -> Tissue? { tissueIndex[id] }
 
+    /// The catalogue entries a typed text finds, the closest first. Every
+    /// word typed must be found in the name; see `Library.match`.
     public func search(_ text: String) -> [CatalogueExercise] {
-        let words = text.lowercased().split(separator: " ")
-        guard !words.isEmpty else { return catalogue }
-        return catalogue.filter { entry in
-            let name = entry.name.lowercased()
-            return words.allSatisfy { name.contains($0) }
+        let query = Library.queryWords(text)
+        guard !query.isEmpty else { return catalogue }
+        return catalogue.enumerated().compactMap { index, entry in
+            Library.match(query, name: entry.name).map { (score: $0, index: index, entry: entry) }
+        }.sorted { ($0.score, -$0.index) > ($1.score, -$1.index) }.map(\.entry)
+    }
+
+    /// Short forms people type, as the words the catalogue uses.
+    static let shortForms: [String: [String]] = [
+        "ohp": ["overhead", "press"], "rdl": ["romanian", "deadlift"], "dl": ["deadlift"],
+        "db": ["dumbbell"], "bb": ["barbell"], "kb": ["kettlebell"], "bw": ["bodyweight"],
+        "pullup": ["pull", "up"], "chinup": ["chin", "up"], "pushup": ["push", "up"], "situp": ["sit", "up"],
+        "tricep": ["triceps"], "bicep": ["biceps"], "bss": ["bulgarian", "split", "squat"],
+        "hamstrings": ["hamstring"], "calves": ["calf"], "abs": ["ab"],
+    ]
+
+    /// A name or a typed text as plain lowercase words: "Pull-Up" is "pull", "up".
+    static func words(_ text: String) -> [String] {
+        text.lowercased().split { !($0.isLetter || $0.isNumber) }.map(String.init)
+    }
+
+    /// What was typed as the words to look for, short forms written out and a
+    /// plural read as its singular ("curls", "pullups").
+    static func queryWords(_ text: String) -> [String] {
+        words(text).flatMap { word -> [String] in
+            if let full = shortForms[word] { return full }
+            if word.count > 3, word.hasSuffix("s"), let full = shortForms[String(word.dropLast())] { return full }
+            return [word]
         }
+    }
+
+    /// How well a name answers the words typed, or nil when one of them is not
+    /// in it. A word of the name typed whole counts most, then the start of a
+    /// word, then letters inside one: "chin" finds Chin-Up before the fifteen
+    /// names with "Machine" in them.
+    static func match(_ query: [String], name: String) -> Int? {
+        let parts = words(name), joined = parts.joined()
+        var total = 0
+        for word in query {
+            let single = word.count > 2 && word.hasSuffix("s") ? String(word.dropLast()) : word
+            if parts.contains(word) || parts.contains(single) { total += 3 }
+            else if parts.contains(where: { $0.hasPrefix(word) || $0.hasPrefix(single) }) { total += 2 }
+            else if joined.contains(word) || joined.contains(single) { total += 1 }
+            else { return nil }
+        }
+        return total
     }
 }

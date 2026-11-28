@@ -52,11 +52,21 @@ extension AppModel {
     /// their time. Newest first. A pair the person kept as two is not listed,
     /// and then both count.
     public var activityOverlaps: [ActivityOverlap] {
+        if let held = loadCache.overlaps, held.revision == revision { return held.pairs }
+        let pairs = findActivityOverlaps()
+        loadCache.overlaps = (revision, pairs)
+        return pairs
+    }
+
+    private func findActivityOverlaps() -> [ActivityOverlap] {
         let sessions = workouts.compactMap { workout -> (workout: Workout, pattern: String)? in
             guard let pattern = countedPattern(workout) else { return nil }
             return (workout, pattern)
         }.sorted { ($0.workout.start, $0.workout.id) < ($1.workout.start, $1.workout.id) }
-        var out: [ActivityOverlap] = [], taken = Set<String>()
+        var out: [ActivityOverlap] = [], taken = Set<String>(), stoodFor: [String: [Workout]] = [:]
+        func kept(_ a: Workout, _ b: Workout) -> Bool {
+            (a.overlapsKept ?? []).contains(b.id) || (b.overlapsKept ?? []).contains(a.id)
+        }
         for (i, a) in sessions.enumerated() where !taken.contains(a.workout.id) {
             let aEnd = a.workout.end ?? a.workout.start
             for b in sessions[(i + 1)...] {
@@ -67,10 +77,15 @@ extension AppModel {
                 let shorter = min(aEnd.timeIntervalSince(a.workout.start), bEnd.timeIntervalSince(b.workout.start))
                 // Most of the shorter one inside the other: back-to-back games are two games.
                 guard shorter > 0, shared >= shorter / 2 else { continue }
-                if (a.workout.overlapsKept ?? []).contains(b.workout.id) || (b.workout.overlapsKept ?? []).contains(a.workout.id) { continue }
+                if kept(a.workout, b.workout) { continue }
                 let first = AppModel.richer(a.workout, than: b.workout)
-                out.append(ActivityOverlap(counted: first ? a.workout : b.workout, other: first ? b.workout : a.workout, pattern: a.pattern))
-                taken.insert(first ? b.workout.id : a.workout.id)
+                let counted = first ? a.workout : b.workout, other = first ? b.workout : a.workout
+                // Two sessions the person kept as two are not both the same
+                // session as a third record: it stands for one of them only.
+                if (stoodFor[counted.id] ?? []).contains(where: { kept($0, other) }) { continue }
+                out.append(ActivityOverlap(counted: counted, other: other, pattern: a.pattern))
+                stoodFor[counted.id, default: []].append(other)
+                taken.insert(other.id)
                 if !first { break }
             }
         }
@@ -150,15 +165,15 @@ extension AppModel {
     public func accept(_ proposals: [OverlapProposal]) {
         var changed: [WorkoutSet] = []
         for proposal in proposals {
-            for var set in storedSets where proposal.setIDs.contains(set.id) && set.side != proposal.side {
+            for var set in allSets where proposal.setIDs.contains(set.id) && set.side != proposal.side {
                 set.side = proposal.side
                 set.sideInferred = false
-                set.updatedAt = clock
+                set.updatedAt = now()
                 changed.append(set)
             }
         }
         guard !changed.isEmpty else { return }
-        attempt { try storeSets(changed) }
+        attempt { try store.saveAll(changed) }
         reload()
     }
 

@@ -11,16 +11,25 @@ Nothing here is clinical advice. The numbers are starting values, labelled as se
 
 ## The app
 
-`RehabitCore` holds the records and every rule that is not a screen:
+`RehabitCore` holds the records and every rule that is not a screen. The model the screens
+read is one class in three files: `AppModel.swift` (workouts, injuries, pain), `Load.swift`
+(sets, steps and activities as tissue load, kept between questions until a set, a stored
+record or the day changes) and `Records.swift` (health values, body weight, records in and
+out). The other files extend it one subject at a time.
 
 - **Logging.** Workouts, sets for each side, isometric holds timed from the clock, warm-ups,
   drop sets and sets to failure, tempo, pain and its kind on a set, rest timers that wait
   for both sides of a round, supersets, plate loading, units for each exercise.
 - **Starting points.** Routines (with a prescribed count and tempo where a therapist set
-  one), repeating a finished workout, loads prefilled from the same set last time.
+  one), repeating a finished workout, loads prefilled from the same set last time. An
+  exercise done before is added with as many rounds as its last session had; rounds only
+  laid out and never touched are not kept. Search reads short forms ("ohp", "rdl", "db
+  bench"), ranks a whole word above letters inside one, and among equal matches puts
+  the exercise logged most first. A session never named is named for what was done.
 - **Injuries.** An injury names tissues and a side. Sessions that load it are followed by
   pain questions (right after, that evening, next morning, 24 and 48 hours) and one daily
-  check. An unanswered question stays missing; it is never stored as zero. An injury can
+  check. A game, a run or a ride that loads it is such a session too: it is asked about,
+  it marks the day in the injury's timeline, and the report names it. An unanswered question stays missing; it is never stored as zero. An injury can
   carry a plan: pain limits, milestones, the next visit. Sessions are counted against the
   limits as within, over or unknown.
 - **Load.** The tissue ledger turns sets, daily steps and recorded activities (minutes x a
@@ -106,20 +115,37 @@ Android.
    days whose steps the ledger filled in at the median are left out).
    A session is material to a tissue that walks every day only when it adds at least a
    usual whole day of that tissue's load (`material_share`, 1.0). A five-minute run on a
-   calf that walks 8,000 steps a day is not a return from a layoff, not a loaded-again
-   day and not a jump. Tissues that do not walk keep the plain floor of 5 effective reps.
+   calf that walks 8,000 steps a day is not a loaded-again day and not a jump. Tissues
+   that do not walk keep the plain floor of 5 effective reps. A tissue walks when
+   walking is a real part of its usual day (at least that floor), not when one old step
+   count left a trace.
+   A return (`re_entry`) is three weeks with no training and then training. Any session
+   of at least the floor ends the three weeks, so a tissue trained lightly every few
+   days is never "back". The return is said on the first session worth saying it about:
+   on a tissue that walks, one of at least half its usual day (`return_share`, 0.5; the
+   gap already makes a return rare, so the bar is lower than for a loaded-again day).
+   A return smaller than the usual day says its numbers. Both shares are thresholds
+   the replay can move, and neither has been tuned to one event.
    Run on a real record, the rules as first written raised 342 rows in a fortnight, most
    of them one event said once for each tissue and side. `digest.py` turns rows into
    statements: one sentence for each rule and day, naming every tissue it covers, with a
-   standing state (the weeks after a return) said once. The MCP tools return statements
-   by default and the rows on request.
+   standing state (the weeks after a return, loaded on most of the last nine days) said
+   once. The MCP tools return statements by default and the rows on request. The
+   overview's fortnight ends on the last day anything was recorded (`through`), not the
+   last session: steps and nights keep coming after training stops.
    `activity_jump` compares a session only with sessions counted the same way (from
    steps or from minutes, and by length alone unless all have a heart rate), and a
    session marked as no load raises no activity flag.
    The app export importer leaves out a workout the phone copied from Garmin or Hevy
    only when the database already holds that session from the log's own import, and
-   replaces only the daily values it brought in itself. A body weight the phone does not
-   hold is not guessed: the load stays unknown, as on the phone.
+   replaces only the daily values it brought in itself. A daily value a log's own import
+   already holds stays that import's (for steps the larger number is kept). Of two Hevy
+   sessions of one title on one day, only as many as the CSV holds are left out. A count
+   of zero steps, or a body weight no body has, is not stored. A body weight the phone
+   does not hold is not guessed: the load stays unknown, as on the phone.
+   An activity on foot is counted from its steps only when it could have had them: under
+   10 steps a minute the count is not the activity's and its length is used, and over
+   220 a minute the count is held to 220 (`counted_steps`, the same on the phone).
    Steps also count as tissue dose (`ledger.py`, "walking"): each leg takes half the day's
    steps and every 100 steps on a leg count as one effective rep, mostly on the calf and
    Achilles with small shares for the thigh and hip. The weekly spike sees training and

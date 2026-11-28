@@ -243,11 +243,12 @@ _ACTIVITY_PATTERNS: list[tuple[str, str]] = [
     # Garmin types whose words would otherwise land on the wrong tissue: an engine
     # or the arms do the work, or it is snow sport the rates do not cover.
     (r"motor|hand cycl|wheelchair|\bski|snowboard|table tennis|golf", ""),
+    # Before walking and running: "Pickleball walk-on" and "Pickle run" are the game.
+    (r"\bpickle", "pickleball"),      # "Pickleball", "Pickle ball", "Pickle"
     (r"\bwalk", ""),   # its steps are already counted
     (r"stair|step ?mill|floor climb|stepper", "stair_climbing"),
     (r"\b(run|running|jog|jogging|treadmill)\b|ultra run|virtual run|obstacle", "running"),
     (r"\bhik(e|ing)\b|mountaineer|snowshoe|rucking", "hiking"),
-    (r"\bpickle", "pickleball"),      # "Pickleball", "Pickle ball", "Pickle"
     (r"tennis|padel|squash|badminton|racquet|basketball|soccer|football|volleyball"
      r"|rugby|field hockey|lacrosse|ultimate|handball", "court_sports"),
     (r"cycl|bik(e|ing)|\bride\b|spin|stationary|peloton|assault|airdyne", "cycling"),

@@ -52,6 +52,11 @@ public struct LedgerSettings: Sendable {
     public var activityMinHRRange = 40.0
     public var activityMaxMinutes = 600.0
     public var activityMaxSteps = 100_000.0
+    /// Steps a minute an activity on foot can have had. Under the least, the
+    /// count is not the activity's (a watch on the other wrist, a phone in the
+    /// bag) and its length is used. Over the most, the most is used.
+    public var activityMinCadence = 10.0
+    public var activityMaxCadence = 220.0
     /// Weight a day's walking by the heart rate of its steps (`StepWeighting`).
     public var weightStepsByHR = true
     public init() {}
@@ -248,13 +253,22 @@ public struct Ledger: Sendable {
     /// `activityPerStep` walking steps, less the one the day's step count holds.
     public func activityReps(pattern: String?, minutes: Double?, intensity: Double, steps: Double? = nil) -> Double {
         guard let pattern else { return 0 }
-        if let perStep = library.activityPerStep[pattern], let steps, steps.isFinite, steps > 0,
+        if let perStep = library.activityPerStep[pattern], let steps = countedSteps(steps, minutes: minutes),
            settings.stepsPerEffectiveRep > 0 {
-            return min(steps, settings.activityMaxSteps) / 2 / settings.stepsPerEffectiveRep * (perStep - 1) * intensity
+            return steps / 2 / settings.stepsPerEffectiveRep * (perStep - 1) * intensity
         }
         guard let rate = library.activityRates[pattern], rate > 0,
               let minutes, minutes.isFinite, minutes > 0 else { return 0 }
         return min(minutes, settings.activityMaxMinutes) * rate * intensity
+    }
+
+    /// The steps of an activity that its load is counted from, or nil when it
+    /// has none it could have had: then its length is used.
+    public func countedSteps(_ steps: Double?, minutes: Double?) -> Double? {
+        guard let steps, steps.isFinite, steps > 0 else { return nil }
+        guard let minutes, minutes.isFinite, minutes > 0 else { return min(steps, settings.activityMaxSteps) }
+        if steps < settings.activityMinCadence * minutes { return nil }
+        return min(steps, settings.activityMaxSteps, settings.activityMaxCadence * minutes)
     }
 
     /// The pattern a recorded activity counts as: the person's answer when there
