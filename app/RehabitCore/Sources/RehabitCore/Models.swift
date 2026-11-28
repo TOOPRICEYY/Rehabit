@@ -230,11 +230,12 @@ public struct WorkoutSet: Record, Equatable {
     /// The reps, or for a hold the seconds: what makes it a set that was done.
     public var count: Double? { kind == .hold ? holdSeconds : reps }
     public var isDone: Bool { completedAt != nil }
-    /// Nothing was entered: no reps or seconds, no pain, no note, not marked
-    /// done. A row added and left alone, which is not a set that was done.
+    /// Nothing was entered: no reps or seconds, no weight, no pain, no note,
+    /// not marked done. A row added and left alone, which is not a set that
+    /// was done. A weight typed with the reps still to come is something entered.
     public var isBlank: Bool {
         let count = kind == .hold ? holdSeconds : reps
-        return (count ?? 0) <= 0 && pain == nil && notes.isEmpty && !isDone
+        return (count ?? 0) <= 0 && (loadValue ?? 0) <= 0 && pain == nil && notes.isEmpty && !isDone
     }
     public var day: Day? { workoutDay }
 

@@ -221,3 +221,15 @@ def test_a_session_marked_as_no_load_raises_no_activity_flag(con):
     con.execute("UPDATE session SET counts_as = 'none'")
     run(con)
     assert con.execute("SELECT COUNT(*) FROM flag WHERE scope_type = 'activity'").fetchone()[0] == 0
+
+
+def test_a_step_count_the_activity_cannot_have_had_is_not_counted_from():
+    """The same rule as the phone's `Ledger.countedSteps`."""
+    s = ledger.Settings()
+    by_length = ledger.activity_reps("pickleball", 25, 1.0, s)
+    assert by_length > 5
+    assert ledger.activity_reps("pickleball", 25, 1.0, s, 60) == by_length       # a watch that was not counting
+    assert ledger.activity_reps("pickleball", 12, 1.0, s, 9000) == ledger.activity_reps("pickleball", 12, 1.0, s, 220 * 12)
+    assert ledger.counted_steps(4000, 90, s) == 4000
+    assert ledger.counted_steps(4000, None, s) == 4000
+    assert ledger.counted_steps(0, 30, s) is None

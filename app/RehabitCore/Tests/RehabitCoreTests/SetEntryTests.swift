@@ -196,8 +196,10 @@ final class SetEntryTests: XCTestCase {
         XCTAssertEqual(model.previousSet(exercise: ext.name, side: .right, index: 0)?.loadValue, 25)
         XCTAssertNil(model.previousSet(exercise: ext.name, side: .right, index: 5))
         // Each side starts from its own last session, injured or not.
+        // It comes with both rounds of last time; the second is a plan until touched.
         let again = model.addExercise(ext, mode: .perSide)
-        XCTAssertEqual(again.map(\.loadValue), [15, 25])
+        XCTAssertEqual(again.map(\.loadValue), [15, 25, 17.5, 25])
+        XCTAssertEqual(again.map { $0.planned == true }, [false, false, true, true])
         let advice = model.advice(for: model.block(ext.name))
         XCTAssertEqual(advice.count, Set(advice.map(\.detail)).count)     // each said once
         XCTAssertTrue(advice.contains { $0.kind == .injuredTissue })

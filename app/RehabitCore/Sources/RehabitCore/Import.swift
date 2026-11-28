@@ -352,6 +352,11 @@ extension AppModel {
                         isWarmup: s.isWarmup, notes: s.notes, updatedAt: workout.start))
                 }
                 if try store.addIfNew(workout, sets: sets) {
+                    if item.activity != nil, sets.isEmpty, let end = workout.end {
+                        // A game or a run that loaded an injury is asked about like a
+                        // session finished here, while the questions' times have not passed.
+                        try store.saveAll(newChecks(for: workout, sets: [], end: end))
+                    }
                     if item.activity != nil { summary.activitiesAdded += 1 } else { summary.workoutsAdded += 1 }
                     summary.setsAdded += sets.count; summary.sidesInferred += inferred
                 } else if let fresh = item.activity, let changed = refreshed(id: id, title: item.title, activity: fresh) {

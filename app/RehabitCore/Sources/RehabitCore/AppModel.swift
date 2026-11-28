@@ -299,6 +299,19 @@ public final class AppModel {
                                  unilateral: set.side != .both)
     }
 
+    /// The exercises a typed text finds, their own and the catalogue's: the
+    /// closest match first, and among equal matches the one logged most. With
+    /// nothing typed: their own, then the catalogue in its order.
+    public func exerciseSearch(_ text: String) -> [CatalogueExercise] {
+        let everything = customExercises + library.catalogue
+        let query = Library.queryWords(text)
+        guard !query.isEmpty else { return everything }
+        return everything.enumerated().compactMap { index, entry -> (score: Int, used: Int, index: Int, entry: CatalogueExercise)? in
+            guard let score = Library.match(query, name: entry.name) else { return nil }
+            return (score, sets(named: entry.name).count, index, entry)
+        }.sorted { ($0.score, $0.used, -$0.index) > ($1.score, $1.used, -$1.index) }.map(\.entry)
+    }
+
     /// Exercises the person has added themselves, newest first, for the picker.
     public var customExercises: [CatalogueExercise] {
         let known = Set(library.catalogue.map { AppModel.normal($0.name) })
@@ -351,6 +364,8 @@ public final class AppModel {
         workout.end = end
         workout.planned = nil
         workout.updatedAt = end
+        // Never named: named for what was done, so a list of sessions is not a list of "Workout".
+        if workout.title == "Workout" { workout.title = AppModel.title(for: activeSets) }
         let created = newChecks(for: workout, sets: activeSets, end: end)
         attempt {
             try store.save(workout)
@@ -364,6 +379,18 @@ public final class AppModel {
         }
         reload()
         return created.filter { $0.moment == .afterSession }
+    }
+
+    /// A name for a session from its exercises, in the order done: "Squat,
+    /// Bench Press +2". The equipment in brackets is left out.
+    static func title(for sets: [WorkoutSet]) -> String {
+        var names: [String] = []
+        for set in sets.sorted(by: { $0.position < $1.position }) {
+            let plain = set.exercise.components(separatedBy: " (").first?.trimmingCharacters(in: .whitespaces) ?? set.exercise
+            if !plain.isEmpty, !names.contains(plain) { names.append(plain) }
+        }
+        guard !names.isEmpty else { return "Workout" }
+        return names.prefix(2).joined(separator: ", ") + (names.count > 2 ? " +\(names.count - 2)" : "")
     }
 
     /// Saves a change to a finished workout: its title, notes, start or end.
