@@ -35,7 +35,12 @@ Nothing here is clinical advice. The numbers are starting values, labelled as se
   deletions included), Hevy and Garmin import, a spreadsheet export, deleted workouts kept
   for 30 days, and inbox files prepared on the Mac that the person imports with a tap.
   A session a watch and the phone both recorded is shown as a proposal to review, never
-  merged by rule.
+  merged by rule. Two records of one activity with no sets (a game the watch recorded and
+  the person also logged by hand, sharing most of their time) stay two records, but their
+  load is counted once, from the fuller record, until the person says they were two
+  sessions. A daily value two devices hold differently is settled by which changed last
+  (a step count, which only grows, by the larger), and a deleted activity is kept for 30
+  days like any workout.
 
     cd app/RehabitCore && swift test          # macOS or Linux (needs libsqlite3-dev)
 
@@ -101,6 +106,13 @@ Android.
    statements: one sentence for each rule and day, naming every tissue it covers, with a
    standing state (the weeks after a return) said once. The MCP tools return statements
    by default and the rows on request.
+   `activity_jump` compares a session only with sessions counted the same way (from
+   steps or from minutes, and by length alone unless all have a heart rate), and a
+   session marked as no load raises no activity flag.
+   The app export importer leaves out a workout the phone copied from Garmin or Hevy
+   only when the database already holds that session from the log's own import, and
+   replaces only the daily values it brought in itself. A body weight the phone does not
+   hold is not guessed: the load stays unknown, as on the phone.
    Steps also count as tissue dose (`ledger.py`, "walking"): each leg takes half the day's
    steps and every 100 steps on a leg count as one effective rep, mostly on the calf and
    Achilles with small shares for the thigh and hip. The weekly spike sees training and

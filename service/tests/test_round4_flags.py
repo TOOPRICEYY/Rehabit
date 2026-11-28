@@ -173,3 +173,35 @@ def test_a_standing_state_is_said_once_and_one_sided_rows_keep_their_side(con):
     assert by_kind["re_entry_period"]["flags"] == 5 and by_kind["re_entry_period"]["day"] == DAY.isoformat()
     assert by_kind["density"]["statement"] == "Loaded again within 48 hours: quads (right)."
     assert by_kind["freeze"]["statement"] == "Leg Press unchanged for 6 sessions over 30 days"
+
+
+def _rated(con, day, minutes, avg_hr, n=0):
+    activity(con, day, "cycling", minutes, n=n)
+    con.execute("UPDATE session SET avg_hr = ?, max_hr = 180 WHERE id = ?", (avg_hr, f"t:cycling:{day}:{n}"))
+
+
+def test_a_watch_left_at_home_is_not_a_jump_and_does_not_hide_one(con):
+    """Rides of the same length: the earlier ones easy by heart rate, today's with
+    no heart rate (counted at a moderate 1). The length did not change, so nothing
+    jumped. Then a ride three times as long with no heart rate: that did."""
+    for i in range(6):
+        con.execute("INSERT INTO daily_metric(day, metric, value, unit, source) VALUES (?,?,?,?,?)",
+                    ((DAY - timedelta(days=30 - i)).isoformat(), "resting_hr", 50, "bpm", "test"))
+    for week in range(1, 6):
+        _rated(con, DAY - timedelta(days=4 * week), 60, 90)          # intensity about 0.6
+    activity(con, DAY, "cycling", 60, n=7)                           # no heart rate: 1.0
+    run(con)
+    assert con.execute("SELECT COUNT(*) FROM flag WHERE kind = 'activity_jump'").fetchone()[0] == 0
+    activity(con, DAY + timedelta(days=2), "cycling", 180, n=8)
+    run(con)
+    hits = found(con, "activity_jump", "quads")
+    assert [d for d, _ in hits] == [(DAY + timedelta(days=2)).isoformat()]
+    assert hits[0][1].endswith("3.0 times the typical one of the 6 in the 28 days before (15)")
+
+
+def test_a_session_marked_as_no_load_raises_no_activity_flag(con):
+    activity(con, DAY - timedelta(days=40), "indoor_cardio", 20, title="Sauna")
+    activity(con, DAY, "indoor_cardio", 60, title="Sauna")
+    con.execute("UPDATE session SET counts_as = 'none'")
+    run(con)
+    assert con.execute("SELECT COUNT(*) FROM flag WHERE scope_type = 'activity'").fetchone()[0] == 0

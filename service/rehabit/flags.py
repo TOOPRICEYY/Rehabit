@@ -69,6 +69,10 @@ def _insert(con, day, kind, scope_type, scope, detail, side=None, value=None,
     )
 
 
+def _days(n: int) -> str:
+    return f"{n} day{'' if n == 1 else 's'}"
+
+
 class _Own:
     """A person's own trailing history of one quantity, for percentile rules."""
 
@@ -142,32 +146,43 @@ def _material(dose: float, usual: tuple[float, float] | None, t: Thresholds) -> 
 def _activity_jump_flags(con, t: Thresholds, settings: Settings) -> None:
     """One activity's load against the typical (median) session of the same kind
     in the 28 days before, flagged on the tissues it loads most, both sides, when
-    the session is material for that tissue (`_material`)."""
-    by_pattern: dict[str, list[tuple[date, float]]] = defaultdict(list)
+    the session is material for that tissue (`_material`). Sessions are compared
+    only with sessions counted the same way: from steps or from minutes, and by
+    length alone unless every one of them has a heart rate. A watch left at home
+    must not read as a jump or hide one."""
+    by_pattern: dict[str, list[dict]] = defaultdict(list)
     for rec in activity_doses(con, settings):
-        by_pattern[rec["row"]["exercise_id"]].append((rec["day"], rec["effective_reps"]))
+        by_pattern[rec["row"]["exercise_id"]].append(rec)
     usual = _usual_day(con)
     for pattern, sessions in by_pattern.items():
         links = library.EXERCISES[pattern][2]
         primes = [(tissue, share) for tissue, (share, role) in links.items() if role == "prime"]
+        if not primes and links:
+            # An activity with no prime mover (yoga): the tissues it loads most.
+            most = max(share for share, _ in links.values())
+            primes = [(tissue, share) for tissue, (share, _) in links.items() if share == most]
         name = library.EXERCISES[pattern][0].split(" (")[0]
-        for i, (d, reps) in enumerate(sessions):
-            prior = [r for x, r in sessions[:i] if 0 < (d - x).days <= 28]
-            if not prior or reps <= 0:
+        for i, rec in enumerate(sessions):
+            d = rec["day"]
+            alike = [x for x in sessions[:i] if 0 < (d - x["day"]).days <= 28 and x["basis"] == rec["basis"]]
+            if not alike:
                 continue
-            typical = _median(prior)
-            if typical <= 0 or reps / typical < t.activity_jump:
+            rated = rec["rated"] and all(x["rated"] for x in alike)
+            value = "effective_reps" if rated else "plain_reps"
+            reps, typical = rec[value], _median([x[value] for x in alike])
+            if reps <= 0 or typical <= 0 or reps / typical < t.activity_jump:
                 continue
-            against = (f"the typical one of the {len(prior)} in the 28 days before" if len(prior) > 1
+            against = (f"the typical one of the {len(alike)} in the 28 days before" if len(alike) > 1
                        else "the one other in the 28 days before")
+            how = "" if rated or not rec["rated"] else ", by length alone as not all have a heart rate"
             for tissue, share in primes:
                 for side in ("left", "right"):
-                    if not _material(reps * share, usual.get((tissue, side, d - timedelta(days=1))), t):
+                    if not _material(rec["effective_reps"] * share, usual.get((tissue, side, d - timedelta(days=1))), t):
                         continue
                     _insert(con, d, "activity_jump", "tissue", tissue, side=side, exercise_id=pattern,
                             value=round(reps / typical, 2), threshold=t.activity_jump,
                             detail=f"{tissue} ({side}): {name} session of {reps * share:.0f} effective reps,"
-                                   f" {reps / typical:.1f} times {against} ({typical * share:.0f})")
+                                   f" {reps / typical:.1f} times {against} ({typical * share:.0f}){how}")
 
 
 def _tissue_flags(con, t: Thresholds) -> None:
@@ -212,7 +227,7 @@ def _tissue_flags(con, t: Thresholds) -> None:
             elif re_entered and (d - re_entered).days <= t.re_entry_period_days:
                 _insert(con, d, "re_entry_period", "tissue", tissue, side=side,
                         value=(d - re_entered).days, threshold=t.re_entry_period_days,
-                        detail=f"{tissue} ({side}) is {(d - re_entered).days} days into a return from a layoff")
+                        detail=f"{tissue} ({side}) is {_days((d - re_entered).days)} into a return from a layoff")
             if dose > 0:
                 last_loaded = d
             # Spike: this week against the mean of the four weeks before it. The
@@ -295,7 +310,9 @@ def _activity_flags(con, t: Thresholds) -> None:
     by_type: dict[str, list[tuple[date, float]]] = defaultdict(list)
     for r in con.execute(
         "SELECT day, activity_type, minutes FROM session"
-        " WHERE kind != 'gym' AND activity_type IS NOT NULL ORDER BY start"
+        " WHERE kind != 'gym' AND activity_type IS NOT NULL"
+        # A recording the person marked as no load (a sauna filed as cardio) is no activity.
+        " AND (counts_as IS NULL OR counts_as != 'none') ORDER BY start"
     ):
         by_type[r["activity_type"]].append((_d(r["day"]), r["minutes"] or 0.0))
     # The record of activities starts with the first one of any type, which may be
@@ -317,7 +334,7 @@ def _activity_flags(con, t: Thresholds) -> None:
             elif re_entered and 0 < (d - re_entered).days <= t.re_entry_period_days:
                 _insert(con, d, "re_entry_period", "activity", activity,
                         value=(d - re_entered).days, threshold=t.re_entry_period_days,
-                        detail=f"{activity} is {(d - re_entered).days} days into a return from a layoff")
+                        detail=f"{activity} is {_days((d - re_entered).days)} into a return from a layoff")
             week = sum(m for x, m in sessions[: i + 1] if 0 <= (d - x).days < 7)
             prior = sum(m for x, m in earlier if 7 <= (d - x).days < 35)
             ratio = week / (prior / 4) if prior > 0 else None

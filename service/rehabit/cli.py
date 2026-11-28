@@ -25,10 +25,9 @@ def build(args) -> None:
     if args.doestrack:
         summary["doestrack"] = doestrack.import_backup(con, args.doestrack)
     if args.app_export:
-        # Workouts the app copied in from Hevy or Garmin are skipped when this
-        # build reads that log itself.
-        skip = tuple(p for p, given in (("hevy:", args.hevy), ("garmin:", args.garmin)) if given)
-        summary["app"] = app_export.import_export(con, args.app_export, prof, skip)
+        # A workout the app copied in from Hevy or Garmin is skipped when the
+        # database holds the same session from that log's own import.
+        summary["app"] = app_export.import_export(con, args.app_export, prof)
     summary["ledger"] = ledger.compute(con)
     summary["flags"] = flags.compute(con)
     print(json.dumps(summary, indent=2))

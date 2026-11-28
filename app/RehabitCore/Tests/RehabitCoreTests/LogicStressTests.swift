@@ -501,7 +501,7 @@ final class AppModelStressTests: XCTestCase {
         model.update(s)
         let quads = try XCTUnwrap(model.tissueWeeks().first { $0.tissue.id == "quads" && $0.side == .left })
         XCTAssertEqual(quads.week, 20, accuracy: 1e-9)          // 6 days ago and today, in progress
-        XCTAssertEqual(quads.usualWeek, 5, accuracy: 1e-9)      // 20 over four weeks
+        XCTAssertEqual(try XCTUnwrap(quads.usualWeek), 5, accuracy: 1e-9)      // 20 over four weeks
         XCTAssertEqual(quads.ratio!, 4, accuracy: 1e-9)
         model.discardWorkout()
         XCTAssertEqual(model.tissueWeeks().first { $0.tissue.id == "quads" && $0.side == .left }!.week, 10, accuracy: 1e-9)

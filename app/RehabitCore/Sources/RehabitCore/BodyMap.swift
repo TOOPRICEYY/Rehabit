@@ -14,13 +14,12 @@ public struct TissueDetail: Equatable, Sendable {
     /// last is the week itself; the four before it make the usual week.
     public let weekly: [Double]
     public let contributions: [Contribution]
-    /// How many of the 28 days before the week have any history behind them.
-    public var priorDays = 28
+    /// The four weeks before as a weekly rate over the days there is a record
+    /// for. Nil when there is under a week of record: unknown, not zero.
+    public let usualWeek: Double?
 
     public var week: Double { weekly.last ?? 0 }
-    /// The four weeks before as a weekly rate over the days there is history for.
-    public var usualWeek: Double { priorDays >= 7 ? weekly.dropLast().reduce(0, +) * 7 / Double(priorDays) : 0 }
-    public var ratio: Double? { usualWeek > 0 ? week / usualWeek : nil }
+    public var ratio: Double? { usualWeek.flatMap { $0 > 0 ? week / $0 : nil } }
 }
 
 /// The two ways the body map can be coloured.
@@ -165,13 +164,13 @@ public enum BodyMap {
 }
 
 extension AppModel {
-    /// False until there are two weeks of sets or steps: before that there is
-    /// no usual week to compare with, and "new" on every tissue would say nothing.
+    /// False until there is a week of sets or of steps before the week shown:
+    /// before that there is no usual week to compare with, and "new" on every
+    /// tissue would say nothing. The same test `tissueWeeks` applies.
     public var hasUsualWeek: Bool {
         _ = tick
-        let today = Day(clock, in: localZone)
-        guard let first = firstRecordedDay else { return false }
-        return today.days(since: first) >= 14
+        let days = priorDays(before: Day(clock, in: localZone))
+        return days.training >= 7 || days.walking >= 7
     }
 
     /// The week for one tissue on one side. The ledger files a set done with
