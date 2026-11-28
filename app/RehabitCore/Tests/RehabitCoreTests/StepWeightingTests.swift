@@ -76,6 +76,9 @@ final class StepWeightingTests: XCTestCase {
         let ledger = Ledger()
         XCTAssertEqual(Library.standard.activityPerStep["pickleball"], 3)
         XCTAssertEqual(ActivityMatcher.pattern(type: "pickleball", name: nil), "pickleball")
+        // A session the person titled "Pickle" on an untyped watch recording is the same game.
+        XCTAssertEqual(ActivityMatcher.pattern(type: "indoor_cardio", name: "Pickle"), "pickleball")
+        XCTAssertEqual(ActivityMatcher.pattern(type: "indoor_cardio", name: "Thursday pickle"), "pickleball")
         let game = LedgerActivity(day: day, type: "pickleball", name: "Pickleball", minutes: 120, averageHR: nil, steps: 4000)
         XCTAssertEqual(ledger.activitySets([game], restingHR: [:], maxHR: nil).first?.reps ?? 0, 40, accuracy: 1e-9)
         var noSteps = game; noSteps.steps = nil
