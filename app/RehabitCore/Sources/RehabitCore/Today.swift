@@ -27,7 +27,29 @@ public struct PlanGlance: Identifiable, Equatable, Sendable {
     /// Days from today to the next visit; negative once it has passed.
     public let daysToVisit: Int?
     public let daysSinceOnset: Int
+    /// The plan's rehab session, if one was chosen and still exists.
+    public let routine: Routine?
+    /// Times that session was done in the last 7 days, today included. Nil with no session chosen.
+    public let sessionsThisWeek: Int?
+    /// How often it is to be done, as the plan says. Nil when the plan does not say.
+    public let frequencyPerWeek: Int?
+    /// "2 of 3 in the last 7 days", or "2 in the last 7 days" with no number agreed. Nil with no session chosen.
+    public var sessionsText: String? {
+        guard let done = sessionsThisWeek else { return nil }
+        return frequencyPerWeek.map { "\(done) of \($0) in the last 7 days" } ?? "\(done) in the last 7 days"
+    }
     public var id: String { injury.id }
+}
+
+/// Tissue weeks that say the same thing, as one line: left and right
+/// together, and neighbours in one region together.
+public struct TissueLine: Identifiable, Equatable, Sendable {
+    public let notes: [TissueWeekNote]
+    public let isInjured: Bool
+    public let reading: TissueWeekNote.Reading?
+    /// "Calf and soleus, Achilles tendon (both sides): above their own usual range, 1.9× to 2× a usual week."
+    public let sentence: String
+    public var id: String { notes.map(\.id).joined(separator: ",") }
 }
 
 /// A tissue's week with what makes it worth a line on the first screen.
@@ -57,6 +79,8 @@ public struct TodaySummary: Equatable, Sendable {
     public let plans: [PlanGlance]
     /// Injured tissues first, then tissues whose week is outside their own usual range.
     public let tissues: [TissueWeekNote]
+    /// The same, said in as few lines as it takes.
+    public let tissueLines: [TissueLine]
     /// Recovery measures outside the person's own usual range.
     public let recovery: [RecoveryReading]
     /// Sessions recorded twice that wait for a look, and records this version cannot read.
@@ -98,18 +122,36 @@ extension AppModel {
     /// The limits of an injury's plan in a few words each. Empty with none set.
     public func ruleShort(for injury: Injury) -> [String] { injury.plan?.rule?.short ?? [] }
 
-    /// The routine to offer next: the one done longest ago; with none done
-    /// yet, the first by name. Nil with no routine, or while a workout is in progress.
+    /// The routine to offer next. First a plan's rehab session not yet done
+    /// today: the one furthest behind what its plan says (with no number
+    /// agreed, any not done today). Then the routine done longest ago, one
+    /// never done counting as longest (the first by name among those). Nil
+    /// with no routine left to offer, or while a workout is in progress.
     public var suggestedSession: SessionSuggestion? {
         guard active == nil else { return nil }
-        let used = routines.filter { $0.lastUsed != nil && !$0.items.isEmpty }
-        if let oldest = used.min(by: { ($0.lastUsed ?? .distantPast, $0.name) < ($1.lastUsed ?? .distantPast, $1.name) }),
-           let last = oldest.lastUsed {
-            let day = Day(last, in: localZone)
-            return SessionSuggestion(routine: oldest, reason: "Not done since \(day.readable)", lastDone: day)
+        let today = Day(clock, in: localZone)
+        func last(_ routine: Routine) -> Day? { routine.lastUsed.map { Day($0, in: localZone) } }
+        let behind = injuries.filter(\.isActive).compactMap { injury -> (glance: PlanGlance, routine: Routine, share: Double)? in
+            guard let glance = planGlance(for: injury), let routine = glance.routine, let done = glance.sessionsThisWeek,
+                  !sessions(of: routine, on: today) else { return nil }
+            if let often = glance.frequencyPerWeek, done >= often { return nil }
+            return (glance, routine, glance.frequencyPerWeek.map { Double(done) / Double($0) } ?? 0.5)
+        }.min { ($0.share, $0.routine.lastUsed ?? .distantPast, $0.routine.name) < ($1.share, $1.routine.lastUsed ?? .distantPast, $1.routine.name) }
+        if let behind {
+            let count = behind.glance.sessionsText.map { ": \($0)" } ?? ""
+            return SessionSuggestion(routine: behind.routine, reason: "Plan for \(behind.glance.injury.label)\(count)", lastDone: last(behind.routine))
         }
-        guard let first = routines.filter({ !$0.items.isEmpty }).min(by: { $0.name.lowercased() < $1.name.lowercased() }) else { return nil }
-        return SessionSuggestion(routine: first, reason: "Not done yet", lastDone: nil)
+        // One never done is the one done longest ago. One already done today is not offered again today.
+        let open = routines.filter { !$0.items.isEmpty && !sessions(of: $0, on: today) }
+        guard let next = open.min(by: { ($0.lastUsed ?? .distantPast, $0.name.lowercased()) < ($1.lastUsed ?? .distantPast, $1.name.lowercased()) })
+        else { return nil }
+        let day = last(next)
+        return SessionSuggestion(routine: next, reason: day.map { "Not done since \($0.readable)" } ?? "Not done yet", lastDone: day)
+    }
+
+    /// Whether a finished session begun from a routine was done on a day.
+    private func sessions(of routine: Routine, on day: Day) -> Bool {
+        workouts.contains { $0.routineID == routine.id && $0.startDay == day }
     }
 
     /// One injury's plan at a glance. Nil for an injury with no plan.
@@ -117,11 +159,26 @@ extension AppModel {
         guard let plan = injury.plan, !plan.isEmpty else { return nil }
         let today = Day(clock, in: localZone)
         let all = milestones(for: injury)
+        let routine = plan.routineID.flatMap { id in routines.first { $0.id == id } }
+        let done = routine.map { r in workouts.filter { $0.routineID == r.id && (0..<7).contains(today.days(since: $0.startDay)) }.count }
         return PlanGlance(injury: injury, limits: ruleShort(for: injury), lastSession: ruleChecks(for: injury).first,
                           summary: ruleSummary(for: injury), nextMilestone: all.first { !$0.isReached },
                           milestonesReached: all.filter(\.isReached).count, milestones: all.count,
                           nextVisit: plan.nextVisit, daysToVisit: plan.nextVisit.map { $0.days(since: today) },
-                          daysSinceOnset: max(0, today.days(since: injury.onset)))
+                          daysSinceOnset: max(0, today.days(since: injury.onset)),
+                          routine: routine, sessionsThisWeek: done, frequencyPerWeek: routine == nil ? nil : plan.frequencyPerWeek)
+    }
+
+    /// Sets the rehab session of an injury's plan and how often it is to be
+    /// done. Nil for either clears it.
+    public func setPlanRoutine(_ routine: Routine?, timesAWeek: Int?, for injury: Injury) {
+        guard var current = injuries.first(where: { $0.id == injury.id }) else { return }
+        var plan = current.plan ?? InjuryPlan()
+        plan = InjuryPlan(rule: plan.rule, milestones: plan.milestones, setBy: plan.setBy, nextVisit: plan.nextVisit,
+                          routineID: routine?.id, frequencyPerWeek: routine == nil ? nil : timesAWeek)
+        guard plan != current.plan else { return }
+        current.plan = plan.isEmpty ? nil : plan
+        save(current)
     }
 
     /// For each tissue and side, the weekly ratios (this week against the mean
@@ -187,15 +244,81 @@ extension AppModel {
         }
     }
 
+    /// Notable tissue weeks in as few lines as say it. An injured tissue has
+    /// a line of its own, left and right together when both are injured and
+    /// read the same. The rest are grouped by what is said of them and by
+    /// region: twelve tissues above their usual range after one long day are
+    /// one event, not twenty-four lines.
+    public func tissueLines(_ notes: [TissueWeekNote]) -> [TissueLine] {
+        func times(_ value: Double) -> String {
+            let rounded = (value * 10).rounded() / 10
+            return (rounded == rounded.rounded() ? String(Int(rounded)) : String(rounded)) + "×"
+        }
+        func sides(_ notes: [TissueWeekNote]) -> String {
+            let found = Set(notes.map(\.week.side))
+            return found.contains(.left) && found.contains(.right) ? "both sides" : (found.first?.rawValue ?? "")
+        }
+        func names(_ notes: [TissueWeekNote]) -> String {
+            var seen: [String] = []
+            for note in notes where !seen.contains(note.week.tissue.name) { seen.append(note.week.tissue.name) }
+            return seen.joined(separator: ", ")
+        }
+        func ratios(_ notes: [TissueWeekNote]) -> String? {
+            let values = notes.compactMap(\.week.ratio)
+            guard let low = values.min(), let high = values.max() else { return nil }
+            return times(low) == times(high) ? "\(times(high)) a usual week" : "\(times(low)) to \(times(high)) a usual week"
+        }
+        func said(_ note: TissueWeekNote) -> String {
+            let range = note.reading.map { $0 == .above ? "above its own usual range, " : "below its own usual range, " } ?? ""
+            if let ratio = note.week.ratio { return range + "\(times(ratio)) a usual week" }
+            if note.week.isNew { return "loaded this week after four weeks of none" }
+            return note.week.usualWeek == nil ? "no usual week to compare with yet" : "no load this week or in the four before"
+        }
+        var lines: [TissueLine] = []
+        // Injured: one line a tissue; both sides in it when they say the same.
+        var injured: [String: [TissueWeekNote]] = [:], order: [String] = []
+        for note in notes where note.isInjured {
+            if injured[note.week.tissue.id] == nil { order.append(note.week.tissue.id) }
+            injured[note.week.tissue.id, default: []].append(note)
+        }
+        for id in order {
+            let pair = injured[id] ?? []
+            let groups = Set(pair.map(said)).count == 1 ? [pair] : pair.map { [$0] }
+            for group in groups {
+                lines.append(TissueLine(notes: group, isInjured: true, reading: group[0].reading,
+                                        sentence: "\(names(group)) (\(sides(group))): \(said(group[0]))."))
+            }
+        }
+        // The rest: by reading, then region.
+        struct Key: Hashable { let reading: TissueWeekNote.Reading; let region: String }
+        var groups: [Key: [TissueWeekNote]] = [:], keys: [Key] = []
+        for note in notes where !note.isInjured {
+            guard let reading = note.reading else { continue }
+            let key = Key(reading: reading, region: note.week.tissue.region)
+            if groups[key] == nil { keys.append(key) }
+            groups[key, default: []].append(note)
+        }
+        for key in keys {
+            let group = groups[key] ?? []
+            let many = Set(group.map(\.week.tissue.id)).count > 1 || Set(group.map(\.week.side)).count > 1
+            let range = "\(key.reading == .above ? "above" : "below") \(many ? "their" : "its") own usual range"
+            let amount = ratios(group).map { ", \($0)" } ?? ""
+            lines.append(TissueLine(notes: group, isInjured: false, reading: key.reading,
+                                    sentence: "\(names(group)) (\(sides(group))): \(range)\(amount)."))
+        }
+        return lines
+    }
+
     /// Everything the first screen shows.
     public func today() -> TodaySummary {
         let day = Day(clock, in: localZone)
+        let notable = notableTissueWeeks()
         return TodaySummary(
             day: day, workoutInProgress: active != nil,
             doneToday: workouts.filter { $0.startDay == day }.sorted { $0.start < $1.start },
             suggestion: suggestedSession, due: checkInRound, nextRound: reminderRounds.first,
             plans: injuries.filter(\.isActive).compactMap(planGlance),
-            tissues: notableTissueWeeks(), recovery: recoveryReadings().filter(\.isOutsideUsual),
+            tissues: notable, tissueLines: tissueLines(notable), recovery: recoveryReadings().filter(\.isOutsideUsual),
             overlaps: sessionOverlaps.count + activityOverlaps.count, unreadable: unreadableCount)
     }
 }

@@ -152,6 +152,80 @@ final class TodayTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(m.tissueWeeks().first { $0.tissue.id == "calf" }?.ratio), 2, accuracy: 0.01)
     }
 
+    // MARK: The plan's session
+
+    @MainActor
+    func testAPlansSessionIsOfferedFirstWhileItIsBehind() async throws {
+        let m = try model()
+        for (name, exercise) in [("Push", "Bench Press (Barbell)"), ("Knee rehab", "Leg Extension (Machine)")] {
+            m.save(Routine(name: name, items: [RoutineItem(exercise: exercise, pattern: try entry(exercise, m).pattern)]))
+        }
+        func run(_ name: String) throws {
+            XCTAssertTrue(m.startWorkout(from: try XCTUnwrap(m.routines.first { $0.name == name })))
+            for set in m.activeSets { var s = set; s.loadValue = 30; s.reps = 10; m.update(s); _ = m.setDone(true, s) }
+            m.finishWorkout()
+        }
+        var knee = Injury(label: "Right knee", side: .right, onset: Day("2026-10-21")!, tissues: ["quads"])
+        m.save(knee)
+        knee = try XCTUnwrap(m.injuries.first)
+        let rehab = try XCTUnwrap(m.routines.first { $0.name == "Knee rehab" })
+        m.setPlanRoutine(rehab, timesAWeek: 2, for: knee)
+        XCTAssertEqual(m.injuries.first?.plan?.routineID, rehab.id)
+        XCTAssertEqual(m.injuries.first?.plan?.frequencyPerWeek, 2)
+        var summary = m.today()
+        XCTAssertEqual(summary.suggestion?.routine.name, "Knee rehab")
+        XCTAssertEqual(summary.suggestion?.reason, "Plan for Right knee: 0 of 2 in the last 7 days")
+        XCTAssertEqual(summary.plans.first?.sessionsText, "0 of 2 in the last 7 days")
+        try run("Knee rehab")
+        // Done today: not offered again today, though it is still one short.
+        summary = m.today()
+        XCTAssertEqual(summary.plans.first?.sessionsThisWeek, 1)
+        XCTAssertEqual(summary.suggestion?.routine.name, "Push")
+        clock.addTimeInterval(2 * 86_400)
+        XCTAssertEqual(m.today().suggestion?.reason, "Plan for Right knee: 1 of 2 in the last 7 days")
+        try run("Knee rehab")
+        clock.addTimeInterval(86_400)
+        // Twice in the last 7 days is what the plan says: the usual rule again.
+        XCTAssertEqual(m.today().suggestion?.routine.name, "Push")
+        XCTAssertEqual(m.today().plans.first?.sessionsText, "2 of 2 in the last 7 days")
+        clock.addTimeInterval(6 * 86_400)
+        XCTAssertEqual(m.today().plans.first?.sessionsThisWeek, 0, "sessions older than 7 days are not this week's")
+        // A plan read from an older version, or with a number no week holds, reads without it.
+        let old = try JSONDecoder().decode(InjuryPlan.self, from: Data(#"{"milestones":[],"setBy":"Dana","frequencyPerWeek":40}"#.utf8))
+        XCTAssertNil(old.routineID); XCTAssertNil(old.frequencyPerWeek); XCTAssertEqual(old.setBy, "Dana")
+        // A routine deleted later leaves the plan without a session, not with a broken one.
+        m.deleteRoutine(id: rehab.id)
+        XCTAssertNil(m.today().plans.first?.routine); XCTAssertNil(m.today().plans.first?.sessionsText)
+        m.setPlanRoutine(nil, timesAWeek: nil, for: try XCTUnwrap(m.injuries.first))
+        XCTAssertNil(m.injuries.first?.plan)
+    }
+
+    // MARK: Few lines
+
+    /// One week of long days puts seven leg tissues, left and right, above
+    /// their own usual range. That is one thing that happened, and reads as a
+    /// line for each region, not fourteen.
+    @MainActor
+    func testOneBigWeekReadsAsALineForEachRegion() async throws {
+        let m = try model()
+        let today = Day(clock, in: zone)
+        m.saveDailyMetrics((0..<400).map { back in
+            DailyMetric(day: today.adding(-back), metric: MetricName.steps,
+                        value: back < 7 ? 17_000 : 7000 + Double((back * 7919) % 2001), source: "phone")
+        })
+        m.save(Injury(label: "Left calf", side: .left, onset: Day("2026-11-01")!, tissues: ["calf"]))
+        let summary = m.today()
+        XCTAssertGreaterThanOrEqual(summary.tissues.count, 10)
+        XCTAssertLessThanOrEqual(summary.tissueLines.count, 4)
+        XCTAssertEqual(summary.tissueLines.flatMap(\.notes).count, summary.tissues.count, "every note is in exactly one line")
+        let first = try XCTUnwrap(summary.tissueLines.first)
+        XCTAssertTrue(first.isInjured)
+        XCTAssertTrue(first.sentence.hasSuffix("(left): above its own usual range, 2.1× a usual week."), first.sentence)
+        let lower = try XCTUnwrap(summary.tissueLines.first { !$0.isInjured && $0.notes.contains { $0.week.tissue.id == "achilles" } })
+        XCTAssertTrue(lower.sentence.contains("(both sides): above their own usual range, 2.1× a usual week."), lower.sentence)
+        for line in summary.tissueLines { XCTAssertFalse(line.sentence.lowercased().contains("should"), line.sentence) }
+    }
+
     // MARK: A session at a glance
 
     @MainActor
