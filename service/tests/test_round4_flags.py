@@ -233,3 +233,19 @@ def test_a_step_count_the_activity_cannot_have_had_is_not_counted_from():
     assert ledger.counted_steps(4000, 90, s) == 4000
     assert ledger.counted_steps(4000, None, s) == 4000
     assert ledger.counted_steps(0, 30, s) is None
+
+
+def test_sides_that_came_back_after_different_gaps_are_each_said(con):
+    """One side trained a month ago, the other years ago: not "31 to 2671 days"."""
+    from rehabit import digest
+    for tissue in ("calf", "achilles"):
+        flags._insert(con, DAY, "re_entry", "tissue", tissue, "x", side="left", value=31)
+        flags._insert(con, DAY, "re_entry", "tissue", tissue, "x", side="right", value=2671)
+    flags._insert(con, DAY, "re_entry", "tissue", "lats", "x", side="left", value=40)
+    flags._insert(con, DAY, "re_entry", "tissue", "lats", "x", side="right", value=40)
+    said = digest.statements(con, DAY.isoformat(), DAY.isoformat(), kind="re_entry")
+    assert [s["statement"] for s in said] == [
+        "Trained again after three weeks or more with no training:"
+        " calf, achilles (left 31 days, right about 7 years); lats (both sides, 40 days)."]
+    assert said[0]["flags"] == 6
+    assert flags._gap(2671) == "about 7 years" and flags._gap(60) == "60 days"

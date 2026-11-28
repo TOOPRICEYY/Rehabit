@@ -75,6 +75,11 @@ def _days(n: int) -> str:
     return f"{n} day{'' if n == 1 else 's'}"
 
 
+def _gap(days: int) -> str:
+    """A gap in days, or in years once it is years: "2671 days" is a number nobody reads."""
+    return f"about {round(days / 365.25)} years" if days >= 730 else f"{days} days"
+
+
 class _Own:
     """A person's own trailing history of one quantity, for percentile rules."""
 
@@ -251,11 +256,11 @@ def _tissue_flags(con, t: Thresholds) -> None:
                 if returning and _material(some, before, t, t.return_share):
                     re_entered, gap, returning = d, (d - returning[1]).days, None
                     if not _walks(before, t):
-                        what = f"loaded after {gap} days with none"
+                        what = f"loaded after {_gap(gap)} with none"
                     elif some >= before[0]:
-                        what = f"trained beyond its usual day for the first time in {gap} days"
+                        what = f"trained beyond its usual day for the first time in {_gap(gap)}"
                     else:
-                        what = (f"trained for the first time in {gap} days: {_n(some)} effective reps"
+                        what = (f"trained for the first time in {_gap(gap)}: {_n(some)} effective reps"
                                 f" on a usual day of {_n(before[0])}")
                     _insert(con, d, "re_entry", "tissue", tissue, side=side,
                             value=gap, threshold=t.re_entry_days, detail=f"{tissue} ({side}) {what}")
