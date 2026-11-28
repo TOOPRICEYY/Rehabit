@@ -11,7 +11,7 @@ final class HeatmapTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = extra
         app.launch()
-        app.tabBars.buttons["Load"].tap()
+        app.tabBars.buttons["Body"].tap()
         let body = app.segmentedControls.buttons["Body"]
         if body.waitForExistence(timeout: 5) { body.tap() }
         sleep(1)

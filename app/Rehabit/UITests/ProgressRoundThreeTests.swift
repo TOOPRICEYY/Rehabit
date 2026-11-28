@@ -27,7 +27,7 @@ final class ProgressRoundThreeTests: XCTestCase {
     }
 
     private func openCalfRaise(_ app: XCUIApplication) {
-        app.tabBars.buttons["Workouts"].tap()
+        app.tabBars.buttons["Train"].tap()
         let exercises = app.buttons["Exercises"]
         for _ in 0..<4 where !exercises.isHittable { app.swipeUp() }
         XCTAssertTrue(exercises.waitForExistence(timeout: 5))
@@ -59,7 +59,7 @@ final class ProgressRoundThreeTests: XCTestCase {
 
     func testWeekCard() {
         let app = launch()
-        app.tabBars.buttons["Workouts"].tap()
+        app.tabBars.buttons["Train"].tap()
         sleep(1)
         shot("10-week-card-no-effort")
         // Finish the demo's workout in progress with an effort, so the week has a session load.
@@ -83,7 +83,7 @@ final class ProgressRoundThreeTests: XCTestCase {
     }
 
     private func openLeftQuads(_ app: XCUIApplication) {
-        app.tabBars.buttons["Load"].tap()
+        app.tabBars.buttons["Body"].tap()
         let body = app.segmentedControls.buttons["Body"]
         if body.waitForExistence(timeout: 5) { body.tap() }
         sleep(1)

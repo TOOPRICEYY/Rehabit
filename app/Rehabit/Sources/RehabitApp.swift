@@ -33,34 +33,54 @@ struct RehabitApp: App {
     }
 }
 
-enum AppTab: Hashable { case workouts, checkIns, injuries, load, settings }
+enum AppTab: Hashable { case today, train, rehab, body }
 
+/// Four tabs: Today (what to do and know now), Train (sessions, routines,
+/// history), Rehab (injuries and their plans) and Body (load and recovery).
+/// Settings opens as a sheet. A workout in progress sits above the tab bar.
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
-    @State private var tab = AppTab.workouts
+    @State private var tab = AppTab.today
     @State private var router = NotificationRouter.shared
+    @State private var live = LiveWorkoutCoordinator()
+    @State private var showingSettings = false
     private let minute = Timer.publish(every: 60, on: .main, in: .common).autoconnect()
 
     var body: some View {
         TabView(selection: $tab) {
-            WorkoutsView()
-                .tabItem { Label("Workouts", systemImage: "dumbbell") }
-                .tag(AppTab.workouts)
-            CheckInsView()
-                .tabItem { Label("Check-ins", systemImage: "waveform.path.ecg") }
+            Tab("Today", systemImage: "sun.horizon", value: AppTab.today) { TodayView() }
                 .badge(model.checkInRound.count)
-                .tag(AppTab.checkIns)
-            InjuriesView()
-                .tabItem { Label("Injuries", systemImage: "bandage") }
-                .tag(AppTab.injuries)
-            LoadView()
-                .tabItem { Label("Load", systemImage: "chart.bar") }
-                .tag(AppTab.load)
-            SettingsView()
-                .tabItem { Label("Settings", systemImage: "gearshape") }
-                .tag(AppTab.settings)
+            Tab("Train", systemImage: "dumbbell", value: AppTab.train) { TrainView() }
+            Tab("Rehab", systemImage: "bandage", value: AppTab.rehab) { InjuriesView() }
+            Tab("Body", systemImage: "figure.arms.open", value: AppTab.body) { LoadView() }
         }
+        .tabBarMinimizeBehavior(.onScrollDown)
+        .tabViewBottomAccessory(isEnabled: model.active != nil) {
+            LiveAccessory()
+        }
+        .environment(live)
+        .environment(\.openSettings, { showingSettings = true })
+        .sheet(isPresented: $showingSettings) {
+            NavigationStack {
+                SettingsView()
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showingSettings = false } } }
+            }
+        }
+        .fullScreenCover(isPresented: $live.isPresented, onDismiss: { live.liveScreenGone() }) {
+            ActiveWorkoutView { _ in live.closed() }
+                .environment(live)
+        }
+        .sheet(item: $live.reviewing) { workout in
+            SessionDoneSheet(workout: workout)
+        }
+        .confirmationDialog("A workout is in progress", isPresented: Binding(
+            get: { live.blockedStart != nil }, set: { if !$0 { live.blockedStart = nil } }),
+            titleVisibility: .visible, presenting: live.blockedStart) { pending in
+            Button("Resume it") { live.blockedStart = nil; live.resume() }
+            Button("Discard it and start", role: .destructive) { live.discardAndStart(pending) }
+        }
+        .onAppear { live.attach(model) }
         // A pain question comes due because time passes, not because data
         // changes, so the lists are worked out again each minute and whenever
         // the app returns to the front.
@@ -77,7 +97,7 @@ struct RootView: View {
         .onChange(of: model.reminderRounds.map(\.id)) { _, _ in
             Reminders.sync(model.reminderRounds)
         }
-        .onChange(of: router.opened) { _, _ in tab = .checkIns }
+        .onChange(of: router.opened) { _, _ in tab = .today }
         // Records changed: leave a fresh export for the Mac a few seconds later.
         .onChange(of: model.revision) { _, _ in MacSync.shared.changed(model) }
         .onAppear {
@@ -91,6 +111,58 @@ struct RootView: View {
             }
             #endif
         }
+    }
+}
+
+/// Opens the Settings sheet, from a profile button on Today or Train.
+private struct OpenSettingsKey: EnvironmentKey { static let defaultValue: () -> Void = {} }
+extension EnvironmentValues {
+    var openSettings: () -> Void {
+        get { self[OpenSettingsKey.self] }
+        set { self[OpenSettingsKey.self] = newValue }
+    }
+}
+
+/// The profile button that opens Settings.
+struct SettingsButton: View {
+    @Environment(\.openSettings) private var openSettings
+    var body: some View {
+        Button(action: openSettings) { Image(systemName: "person.crop.circle") }
+            .accessibilityLabel("Settings")
+    }
+}
+
+/// The workout in progress, above the tab bar: its name, time and rest. Tap to open it.
+struct LiveAccessory: View {
+    @Environment(AppModel.self) private var model
+    @Environment(LiveWorkoutCoordinator.self) private var live
+
+    var body: some View {
+        Button { live.resume() } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "dumbbell.fill").foregroundStyle(Color.accentColor)
+                if let active = model.active {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        let rest = model.rest.map { max(0, Int($0.endsAt.timeIntervalSince(context.date))) }
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(active.title == "Workout" ? "Workout in progress" : active.title)
+                                .font(.subheadline.weight(.semibold)).lineLimit(1)
+                            Text(Format.elapsed(context.date.timeIntervalSince(active.start))
+                                 + (rest.map { $0 > 0 ? " · Rest \(Format.elapsed(TimeInterval($0)))" : "" } ?? ""))
+                                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 16)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Resume workout")
+        .accessibilityHint("Opens the workout in progress")
+        .accessibilityIdentifier("live-accessory")
     }
 }
 

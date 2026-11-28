@@ -1,42 +1,6 @@
 import RehabitCore
 import SwiftUI
 
-// MARK: - Opening the live workout from deeper screens
-
-/// Opens the live workout screen. Set by the Workouts tab, so a routine or a
-/// finished workout further down its stack can start a workout and show it.
-private struct OpenLiveWorkoutKey: EnvironmentKey {
-    static let defaultValue: (() -> Void)? = nil
-}
-
-extension EnvironmentValues {
-    var openLiveWorkout: (() -> Void)? {
-        get { self[OpenLiveWorkoutKey.self] }
-        set { self[OpenLiveWorkoutKey.self] = newValue }
-    }
-}
-
-/// The alert shown when a workout cannot be started because one is already in progress.
-struct WorkoutInProgressAlert: ViewModifier {
-    @Binding var isPresented: Bool
-    let resume: (() -> Void)?
-
-    func body(content: Content) -> some View {
-        content.alert("A workout is in progress", isPresented: $isPresented) {
-            if let resume { Button("Resume workout", action: resume) }
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("Finish or discard it before starting another.")
-        }
-    }
-}
-
-extension View {
-    func workoutInProgressAlert(_ isPresented: Binding<Bool>, resume: (() -> Void)?) -> some View {
-        modifier(WorkoutInProgressAlert(isPresented: isPresented, resume: resume))
-    }
-}
-
 enum RoutineFormat {
     static func mode(_ raw: String) -> String {
         switch SideMode(rawValue: raw) {
@@ -84,25 +48,15 @@ enum RoutineFormat {
 /// Saved routines: start one, or open it to change it.
 struct RoutinesView: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.openLiveWorkout) private var openLive
+    @Environment(LiveWorkoutCoordinator.self) private var live
     @State private var editing: Routine?
-    @State private var busy = false
     @State private var deleting: Routine?
 
     var body: some View {
         List {
-            if model.active != nil {
-                Section {
-                    Label("A workout is in progress. Finish or discard it to start a routine.", systemImage: "info.circle")
-                        .font(.subheadline)
-                    if let openLive {
-                        Button("Resume workout", action: openLive)
-                    }
-                }
-            }
             Section {
                 if model.routines.isEmpty {
-                    Text("No routines yet. Save a finished workout as a routine from its page, or make a new one.")
+                    Text("No routines yet")
                         .foregroundStyle(.secondary)
                 }
                 ForEach(model.routines) { routine in
@@ -128,7 +82,6 @@ struct RoutinesView: View {
         .sheet(item: $editing) { routine in
             RoutineEditor(routine: routine, isNew: !model.routines.contains { $0.id == routine.id })
         }
-        .workoutInProgressAlert($busy, resume: openLive)
         .confirmationDialog("Delete \(deleting?.name ?? "routine")?", isPresented: Binding(
             get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
             Button("Delete routine", role: .destructive) {
@@ -164,13 +117,7 @@ struct RoutinesView: View {
     }
 
     private func start(_ routine: Routine) {
-        guard model.active == nil else { busy = true; return }
-        if model.startWorkout(from: routine) {
-            RestNotice.askPermissionIfNeeded()
-            openLive?()
-        } else {
-            busy = model.active != nil
-        }
+        live.start(routine: routine)
     }
 }
 

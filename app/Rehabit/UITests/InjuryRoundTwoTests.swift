@@ -32,7 +32,7 @@ final class InjuryRoundTwoTests: XCTestCase {
 
     func testNewInjurySuggestions() {
         let app = launch()
-        app.tabBars.buttons["Injuries"].tap()
+        app.tabBars.buttons["Rehab"].tap()
         app.navigationBars.buttons["Add injury"].tap()
         let name = app.textFields["Name, such as Left pec strain"]
         XCTAssertTrue(name.waitForExistence(timeout: 3))
@@ -94,7 +94,7 @@ final class InjuryRoundTwoTests: XCTestCase {
 
     func testChartWeightMovedAndReport() {
         let app = launch()
-        app.tabBars.buttons["Injuries"].tap()
+        app.tabBars.buttons["Rehab"].tap()
         let quad = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Left quad strain'")).firstMatch
         XCTAssertTrue(quad.waitForExistence(timeout: 3))
         quad.tap()
@@ -128,7 +128,7 @@ final class InjuryRoundTwoTests: XCTestCase {
 
     func testBodyMapWithoutHistory() {
         let app = launch("-demo-empty")
-        app.tabBars.buttons["Load"].tap()
+        app.tabBars.buttons["Body"].tap()
         let body = app.segmentedControls.buttons["Body"]
         if body.waitForExistence(timeout: 5) { body.tap() }
         let line = app.staticTexts["Not enough history yet to compare with a usual week"]

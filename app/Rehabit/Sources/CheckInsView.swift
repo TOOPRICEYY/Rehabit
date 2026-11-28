@@ -20,6 +20,10 @@ struct CheckInsView: View {
 /// A question skipped is kept as missing; it is never filled in as zero.
 struct CheckInsList: View {
     @Environment(AppModel.self) private var model
+    /// Sections shown above the questions (the Session done sheet's summary and effort).
+    var header: AnyView? = nil
+    /// The "Nothing to answer" state, left out where other content fills the screen.
+    var showsEmptyState = true
     @State private var pain: [String: Double] = [:]
     @State private var type: [String: PainType] = [:]
     @State private var notes = ""
@@ -34,7 +38,8 @@ struct CheckInsList: View {
             if let error = model.lastError, !round.isEmpty {
                 Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).font(.subheadline)
             }
-            if round.isEmpty {
+            if let header { header }
+            if round.isEmpty && showsEmptyState {
                 ContentUnavailableView {
                     Label("Nothing to answer", systemImage: "checkmark.circle")
                 } description: {

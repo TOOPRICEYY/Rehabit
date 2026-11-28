@@ -40,7 +40,7 @@ final class InjuryPlanTests: XCTestCase {
     }
 
     private func openQuad(_ app: XCUIApplication) {
-        app.tabBars.buttons["Injuries"].tap()
+        app.tabBars.buttons["Rehab"].tap()
         let quad = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Left quad strain'")).firstMatch
         XCTAssertTrue(quad.waitForExistence(timeout: 5))
         quad.tap()
@@ -163,7 +163,7 @@ final class InjuryPlanTests: XCTestCase {
 
     func testNewInjuryNeedsADate() {
         let app = launch()
-        app.tabBars.buttons["Injuries"].tap()
+        app.tabBars.buttons["Rehab"].tap()
         app.navigationBars.buttons["Add injury"].tap()
         let name = app.textFields["Name, such as Left pec strain"]
         XCTAssertTrue(name.waitForExistence(timeout: 3))

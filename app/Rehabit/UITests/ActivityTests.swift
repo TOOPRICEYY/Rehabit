@@ -20,7 +20,7 @@ final class ActivityTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-demo-workout", "-demo-activity"]
         app.launch()
-        app.tabBars.buttons["Workouts"].tap()
+        app.tabBars.buttons["Train"].tap()
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Morning Run'")).firstMatch
         for _ in 0..<6 where !(row.exists && row.isHittable) { app.swipeUp() }
         XCTAssertTrue(row.waitForExistence(timeout: 5))
@@ -49,7 +49,7 @@ final class ActivityTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-demo-workout", "-demo-activity"]
         app.launch()
-        app.tabBars.buttons["Workouts"].tap()
+        app.tabBars.buttons["Train"].tap()
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Cardio'")).firstMatch
         for _ in 0..<8 where !(row.exists && row.isHittable) { app.swipeUp() }
         XCTAssertTrue(row.waitForExistence(timeout: 5))
@@ -78,7 +78,7 @@ final class ActivityTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-demo-workout"]
         app.launch()
-        app.tabBars.buttons["Workouts"].tap()
+        app.tabBars.buttons["Train"].tap()
         app.buttons["Log an activity"].tap()
         XCTAssertTrue(app.navigationBars["Log an activity"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.navigationBars.buttons["Save"].isEnabled, "a kind is needed")

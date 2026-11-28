@@ -20,7 +20,7 @@ final class RoutineTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-demo-workout"]
         app.launch()
-        app.tabBars.buttons["Workouts"].tap()
+        app.tabBars.buttons["Train"].tap()
         return app
     }
 

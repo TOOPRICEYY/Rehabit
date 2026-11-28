@@ -24,7 +24,7 @@ final class RoundOneTests: XCTestCase {
 
     func testCheckInRoundAndLogPain() {
         let app = launch()
-        app.tabBars.buttons["Check-ins"].tap()
+        app.tabBars.buttons["Today"].tap()
         sleep(1)
         shot("01-round")
         let two = app.buttons["Pain 2"].firstMatch
@@ -49,7 +49,7 @@ final class RoundOneTests: XCTestCase {
 
     func testProgressScreens() {
         let app = launch()
-        app.tabBars.buttons["Workouts"].tap()
+        app.tabBars.buttons["Train"].tap()
         sleep(1)
         shot("10-week")
         app.buttons["Exercises"].tap()
@@ -63,7 +63,7 @@ final class RoundOneTests: XCTestCase {
         sleep(1)
         shot("13-history-more")
 
-        app.tabBars.buttons["Injuries"].tap()
+        app.tabBars.buttons["Rehab"].tap()
         let quad = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Left quad strain'")).firstMatch
         if quad.waitForExistence(timeout: 3) { quad.tap() }
         sleep(1)
@@ -71,7 +71,7 @@ final class RoundOneTests: XCTestCase {
         sleep(1)
         shot("14-injury-left-right")
 
-        app.tabBars.buttons["Workouts"].tap()
+        app.tabBars.buttons["Train"].tap()
         app.navigationBars.buttons.firstMatch.tap()
         let lowerA = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Lower A'")).firstMatch
         if lowerA.waitForExistence(timeout: 3) { lowerA.tap() }
@@ -81,7 +81,7 @@ final class RoundOneTests: XCTestCase {
 
     func testInjuryChartAndReport() {
         let app = launch()
-        app.tabBars.buttons["Injuries"].tap()
+        app.tabBars.buttons["Rehab"].tap()
         let quad = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Left quad strain'")).firstMatch
         XCTAssertTrue(quad.waitForExistence(timeout: 3))
         quad.tap()

@@ -19,7 +19,7 @@ final class InboxTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-demo-workout", "-demo-inbox"]
         app.launch()
-        app.tabBars.buttons["Injuries"].tap()
+        app.tabBars.buttons["Rehab"].tap()
         let card = app.buttons.matching(NSPredicate(format: "label CONTAINS 'injuries are waiting'")).firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 5))
         shot("01-card")
@@ -38,7 +38,7 @@ final class InboxTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-demo-workout", "-demo-inbox"]
         app.launch()
-        app.tabBars.buttons["Injuries"].tap()
+        app.tabBars.buttons["Rehab"].tap()
         let card = app.buttons.matching(NSPredicate(format: "label CONTAINS 'injuries are waiting'")).firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 5))
         card.tap()

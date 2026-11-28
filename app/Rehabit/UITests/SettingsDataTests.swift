@@ -34,7 +34,7 @@ final class SettingsDataTests: XCTestCase {
 
     func testBodyweightIsSavedAndCharted() {
         let app = launch()
-        app.tabBars.buttons["Settings"].tap()
+        app.buttons["Settings"].firstMatch.tap()
         let field = app.textFields["Body weight in pounds"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         shot("01-before")
@@ -60,7 +60,7 @@ final class SettingsDataTests: XCTestCase {
     func testRecentlyDeletedAndRestore() {
         let app = launch()
         // Delete one workout if the history offers it; the screen is checked either way.
-        app.tabBars.buttons["Workouts"].tap()
+        app.tabBars.buttons["Train"].tap()
         let row = app.buttons.matching(NSPredicate(format: "label CONTAINS ' sets'")).firstMatch
         if row.waitForExistence(timeout: 3) {
             reveal(row, in: app)
@@ -71,8 +71,8 @@ final class SettingsDataTests: XCTestCase {
         sleep(1)
 
         // A swipe left open takes the first tap to close; tap again if needed.
-        app.tabBars.buttons["Settings"].tap()
-        if !app.navigationBars["Settings"].waitForExistence(timeout: 2) { app.tabBars.buttons["Settings"].tap() }
+        app.buttons["Settings"].firstMatch.tap()
+        if !app.navigationBars["Settings"].waitForExistence(timeout: 2) { app.buttons["Settings"].firstMatch.tap() }
         let link = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Recently deleted'")).firstMatch
         reveal(link, in: app)
         XCTAssertTrue(link.exists)
@@ -95,7 +95,7 @@ final class SettingsDataTests: XCTestCase {
 
     func testExportSpreadsheet() {
         let app = launch()
-        app.tabBars.buttons["Settings"].tap()
+        app.buttons["Settings"].firstMatch.tap()
         let export = app.buttons["Export spreadsheet"]
         reveal(export, in: app)
         XCTAssertTrue(export.exists)
@@ -122,7 +122,7 @@ final class SettingsDataTests: XCTestCase {
         app.launch()
         XCUIDevice.shared.appearance = .dark
         sleep(2)
-        app.tabBars.buttons["Settings"].tap()
+        app.buttons["Settings"].firstMatch.tap()
         let field = app.textFields.firstMatch
         if field.waitForExistence(timeout: 5) {
             field.tap()

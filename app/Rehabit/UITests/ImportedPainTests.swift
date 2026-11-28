@@ -19,7 +19,7 @@ final class ImportedPainTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-demo-workout", "-demo-file", "-demo-reset"]
         app.launch()
-        app.tabBars.buttons["Workouts"].tap()
+        app.tabBars.buttons["Train"].tap()
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Push day'")).firstMatch
         for _ in 0..<6 where !(row.exists && row.isHittable) { app.swipeUp() }
         row.tap()
@@ -48,7 +48,7 @@ final class ImportedPainTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-demo-workout", "-demo-file", "-demo-reset"]
         app.launch()
-        app.tabBars.buttons["Workouts"].tap()
+        app.tabBars.buttons["Train"].tap()
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Push day'")).firstMatch
         for _ in 0..<6 where !(row.exists && row.isHittable) { app.swipeUp() }
         row.tap()
@@ -74,7 +74,7 @@ final class ImportedPainTests: XCTestCase {
         let again = XCUIApplication()
         again.launchArguments = ["-demo-workout", "-demo-file"]
         again.launch()
-        again.tabBars.buttons["Workouts"].tap()
+        again.tabBars.buttons["Train"].tap()
         let row2 = again.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Push day'")).firstMatch
         for _ in 0..<6 where !(row2.exists && row2.isHittable) { again.swipeUp() }
         row2.tap()

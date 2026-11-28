@@ -20,7 +20,7 @@ final class CalendarEffortTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-demo-workout"] + extra
         app.launch()
-        app.tabBars.buttons["Workouts"].tap()
+        app.tabBars.buttons["Train"].tap()
         return app
     }
 
@@ -104,14 +104,14 @@ final class CalendarEffortTests: XCTestCase {
 
     func testEffortNotAskedWhenTurnedOff() {
         let app = launch()
-        app.tabBars.buttons["Settings"].tap()
+        app.buttons["Settings"].firstMatch.tap()
         let toggle = app.switches["Ask how hard each session was"]
         scrollTo(app, toggle)
         XCTAssertEqual(toggle.value as? String, "1")
         toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
         XCTAssertEqual(toggle.value as? String, "0")
         shot("07-setting-off")
-        app.tabBars.buttons["Workouts"].tap()
+        app.tabBars.buttons["Train"].tap()
         finishDemoWorkout(app)
         XCTAssertTrue(app.navigationBars["How does it feel?"].waitForExistence(timeout: 6))
         XCTAssertFalse(app.staticTexts["effort-question"].exists)
@@ -128,12 +128,12 @@ final class CalendarEffortTests: XCTestCase {
         XCTAssertTrue(prompt.waitForExistence(timeout: 20))
         app.navigationBars["Session effort"].buttons["Skip"].tap()
         closeCheckIns(app, answer: "3")
-        app.tabBars.buttons["Check-ins"].tap()
+        app.tabBars.buttons["Today"].tap()
         app.buttons["Log pain now"].firstMatch.tap()
         XCTAssertTrue(app.navigationBars["Log pain now"].waitForExistence(timeout: 3))
         any(app, "Pain 5").tap()
         app.navigationBars["Log pain now"].buttons["Save"].tap()
-        app.tabBars.buttons["Workouts"].tap()
+        app.tabBars.buttons["Train"].tap()
 
         let calendar = app.buttons["Calendar"]
         scrollTo(app, calendar)

@@ -10,12 +10,11 @@ struct WorkoutDetailView: View {
     @State private var editing = false
     @State private var editingInfo = false
     @State private var picking = false
-    @Environment(\.openLiveWorkout) private var openLive
+    @Environment(LiveWorkoutCoordinator.self) private var live
     @State private var namingRoutine = false
     @State private var routineName = ""
     @State private var savedRoutine: String?
     @State private var replacing: Routine?
-    @State private var busy = false
 
     init(workout: Workout) { workoutID = workout.id }
 
@@ -142,9 +141,7 @@ struct WorkoutDetailView: View {
             if !editing && workout.activity == nil {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
-                        if openLive != nil {
-                            Button("Repeat this workout", systemImage: "arrow.clockwise") { repeatWorkout(workout) }
-                        }
+                        Button("Repeat this workout", systemImage: "arrow.clockwise") { live.repeatWorkout(workout) }
                         Button("Save as routine…", systemImage: "list.bullet.clipboard") {
                             routineName = workout.title
                             namingRoutine = true
@@ -177,7 +174,6 @@ struct WorkoutDetailView: View {
         } message: {
             Text("\(savedRoutine ?? "") is in Routines on the Workouts tab.")
         }
-        .workoutInProgressAlert($busy, resume: openLive)
         .sheet(isPresented: $editingInfo) { WorkoutInfoEditor(workout: workout) }
         .sheet(isPresented: $picking) {
             ExercisePickerView(title: "Add exercise") { exercise, mode in
@@ -190,13 +186,7 @@ struct WorkoutDetailView: View {
         .onChange(of: workout) { _, _ in MacSync.shared.changed(model) }
     }
 
-    private func repeatWorkout(_ workout: Workout) {
-        guard model.active == nil else { busy = true; return }
-        if model.startWorkout(repeating: workout) {
-            RestNotice.askPermissionIfNeeded()
-            openLive?()
-        }
-    }
+
 
     static func source(_ workout: Workout) -> String? {
         if workout.id.hasPrefix("hevy:") { return "Hevy" }

@@ -21,7 +21,7 @@ final class WorkoutsTabTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-demo-workout"] + extra
         app.launch()
-        app.tabBars.buttons["Workouts"].tap()
+        app.tabBars.buttons["Train"].tap()
         return app
     }
 

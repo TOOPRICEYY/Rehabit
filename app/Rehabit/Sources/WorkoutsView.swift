@@ -1,38 +1,24 @@
 import RehabitCore
 import SwiftUI
 
-struct WorkoutsView: View {
+/// The Train tab for now: start, routines and history. Rebuilt in TrainView.
+struct TrainView: View {
     @Environment(AppModel.self) private var model
-    @State private var showingActive = false
+    @Environment(LiveWorkoutCoordinator.self) private var live
     @State private var loggingActivity = false
-    @State private var showingChecks = false
-    @State private var checksWaiting = false
-    @State private var busy = false
     /// The workout waiting for the person to confirm its deletion.
     @State private var pendingDelete: Workout?
     /// The workout just deleted, while the Undo banner shows.
     @State private var undoable: Workout?
     @State private var undoTask: Task<Void, Never>?
     @State private var reviewingOverlaps = false
-    /// The workout on the live screen, kept so it can be found once finished.
-    @State private var liveID: String?
-    /// The workout just finished, waiting for the effort question until the live screen has closed.
-    @State private var effortWaiting: Workout?
-    /// The workout the effort question is showing for.
-    @State private var askingEffort: Workout?
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
                     Button {
-                        if model.active == nil {
-                            model.startWorkout()
-                            // Asked now, before the first set, rather than under the bar
-                            // when the first rest starts.
-                            RestNotice.askPermissionIfNeeded()
-                        }
-                        showingActive = true
+                        if model.active == nil { live.startEmpty() } else { live.resume() }
                     } label: {
                         Label(model.active == nil ? "Start workout" : "Resume workout",
                               systemImage: model.active == nil ? "plus.circle.fill" : "play.circle.fill")
@@ -130,7 +116,7 @@ struct WorkoutsView: View {
                     }
                 }
             }
-            .navigationTitle("Workouts")
+            .navigationTitle("Train")
             .sheet(isPresented: $loggingActivity) { LogActivitySheet() }
             // An alert rather than a confirmation dialog: on iOS 26 a dialog becomes a
             // popover pointing at the list, not at the row being deleted.
@@ -153,49 +139,9 @@ struct WorkoutsView: View {
             }
             .animation(.default, value: undoable?.id)
             .sheet(isPresented: $reviewingOverlaps) { OverlapReviewView() }
-            .workoutInProgressAlert($busy, resume: { showingActive = true })
-            // The pain questions are shown once the workout screen has finished
-            // closing; asking for a second screen while the first is still on its
-            // way out is ignored by the system.
-            // How hard the session was comes first, then the pain questions.
-            .fullScreenCover(isPresented: $showingActive, onDismiss: {
-                if let workout = effortWaiting {
-                    effortWaiting = nil
-                    askingEffort = workout
-                } else {
-                    showingChecks = checksWaiting
-                    checksWaiting = false
-                }
-            }) {
-                ActiveWorkoutView { dueNow in
-                    checksWaiting = !dueNow.isEmpty
-                    // Only a finished workout is asked about: a discarded one is gone.
-                    if model.profile.askEffort, let liveID,
-                       let finished = model.workouts.first(where: { $0.id == liveID && $0.end != nil }) {
-                        effortWaiting = finished
-                    }
-                    showingActive = false
-                }
-            }
-            .sheet(item: $askingEffort, onDismiss: {
-                showingChecks = checksWaiting
-                checksWaiting = false
-            }) { workout in
-                EffortPrompt(workout: workout)
-            }
-            .onChange(of: model.active?.id, initial: true) { _, id in
-                if let id { liveID = id }
-            }
-            .sheet(isPresented: $showingChecks) {
-                NavigationStack {
-                    CheckInsList()
-                        .navigationTitle("How does it feel?")
-                        .toolbar { Button("Done") { showingChecks = false } }
-                        .onChange(of: model.checkInRound.isEmpty) { _, empty in if empty { showingChecks = false } }
-                }
-            }
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } }
         }
-        .environment(\.openLiveWorkout, { showingActive = true })
+
     }
 
     /// A workout with anything logged in it goes to Recently deleted; an empty one does not.
@@ -228,11 +174,7 @@ struct WorkoutsView: View {
 
     /// Starts a workout with the same exercises as a finished one and opens it.
     private func repeatWorkout(_ workout: Workout) {
-        guard model.active == nil else { busy = true; return }
-        if model.startWorkout(repeating: workout) {
-            RestNotice.askPermissionIfNeeded()
-            showingActive = true
-        }
+        live.repeatWorkout(workout)
     }
 }
 

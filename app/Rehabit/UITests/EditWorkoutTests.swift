@@ -16,7 +16,7 @@ final class EditWorkoutTests: XCTestCase {
     }
 
     private func openPushDay(_ app: XCUIApplication) {
-        app.tabBars.buttons["Workouts"].tap()
+        app.tabBars.buttons["Train"].tap()
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Push day'")).firstMatch
         // History sits below the week cards; scroll until the row is there.
         for _ in 0..<6 where !(row.exists && row.isHittable) { app.swipeUp() }
@@ -76,7 +76,7 @@ final class EditWorkoutTests: XCTestCase {
         app = XCUIApplication()
         app.launchArguments = ["-demo-workout", "-demo-file"]
         app.launch()
-        app.tabBars.buttons["Workouts"].tap()
+        app.tabBars.buttons["Train"].tap()
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Push day, edited'")).firstMatch
         for _ in 0..<6 where !(row.exists && row.isHittable) { app.swipeUp() }
         XCTAssertTrue(row.waitForExistence(timeout: 5))

@@ -56,7 +56,7 @@ final class LinkAndReportTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-demo-workout"]
         app.launch()
-        app.tabBars.buttons["Injuries"].tap()
+        app.tabBars.buttons["Rehab"].tap()
         let all = app.buttons["Report for all injuries"]
         XCTAssertFalse(all.exists, "one injury has its own report")
         app.navigationBars.buttons["Add injury"].tap()
@@ -105,7 +105,7 @@ final class LinkAndReportTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-demo-workout"]
         app.launch()
-        app.tabBars.buttons["Injuries"].tap()
+        app.tabBars.buttons["Rehab"].tap()
         let quad = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Left quad strain'")).firstMatch
         XCTAssertTrue(quad.waitForExistence(timeout: 5))
         quad.tap()
@@ -116,7 +116,7 @@ final class LinkAndReportTests: XCTestCase {
         app.buttons["Pain 3"].firstMatch.tap()
         app.navigationBars.buttons["Save"].tap()
 
-        app.tabBars.buttons["Workouts"].tap()
+        app.tabBars.buttons["Train"].tap()
         app.buttons["Resume workout"].tap()
         let chip = any(app, "label BEGINSWITH 'Set 1, left, Single-Leg Extension' AND label ENDSWITH ', pain'")
         let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
