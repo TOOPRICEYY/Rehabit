@@ -200,6 +200,7 @@ private struct DayCell: View {
     let isFuture: Bool
     let tap: () -> Void
     @ScaledMetric(relativeTo: .body) private var height: CGFloat = 58
+    @ScaledMetric(relativeTo: .callout) private var circle: CGFloat = 30
 
     var body: some View {
         Button(action: tap) {
@@ -207,7 +208,9 @@ private struct DayCell: View {
                 Text("\(day.day.components.day)")
                     .font(.callout.monospacedDigit().weight(isToday ? .bold : .regular))
                     .foregroundStyle(isSelected ? Color.white : Color.primary)
-                    .frame(minWidth: 28, minHeight: 28)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .frame(width: circle, height: circle)
                     .background {
                         if isSelected {
                             Circle().fill(Color.accentColor)
@@ -253,12 +256,12 @@ private struct DayCell: View {
         }
         .buttonStyle(.plain)
         // Days still to come have nothing to show yet.
-        .disabled(isFuture)
         .opacity(isFuture ? 0.35 : 1)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier("calendar-day-\(day.day.description)")
+        .disabled(isFuture)
     }
 
     /// "Nov 12: 1 session, pain 3, flare-up".

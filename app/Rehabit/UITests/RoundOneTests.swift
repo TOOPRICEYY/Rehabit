@@ -64,6 +64,11 @@ final class RoundOneTests: XCTestCase {
         app.swipeUp()
         sleep(1)
         shot("13-history-more")
+        // Leave the search, which hides the tab bar while it is open.
+        app.navigationBars.buttons.firstMatch.tap()
+        for name in ["Close", "Cancel"] where app.buttons[name].exists { app.buttons[name].tap(); break }
+        // Scrolling down shrank the tab bar to one button; scrolling up brings it back.
+        if !app.tabBars.buttons["Rehab"].waitForExistence(timeout: 2) { app.swipeDown() }
 
         app.tabBars.buttons["Rehab"].tap()
         let quad = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Left quad strain'")).firstMatch
@@ -73,8 +78,8 @@ final class RoundOneTests: XCTestCase {
         sleep(1)
         shot("14-injury-left-right")
 
+        if !app.tabBars.buttons["Train"].waitForExistence(timeout: 2) { app.swipeDown() }
         app.tabBars.buttons["Train"].tap()
-        app.navigationBars.buttons.firstMatch.tap()
         let lowerA = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Lower A'")).firstMatch
         if lowerA.waitForExistence(timeout: 3) { lowerA.tap() }
         sleep(1)

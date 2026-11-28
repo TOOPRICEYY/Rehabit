@@ -42,17 +42,31 @@ struct LogActivitySheet: View {
                         NumberField(title: "min", value: $minutes, width: 70, decimal: false)
                             .accessibilityLabel("Minutes")
                     }
+                    LabeledContent("Ends", value: end.formatted(date: .omitted, time: .shortened))
+                        .accessibilityIdentifier("log-activity-end")
+                    if endsInFuture {
+                        note("Ends after now. Start it earlier or make it shorter.", id: "log-activity-future")
+                    }
+                }
+                Section {
                     HStack {
                         Text("Average heart rate")
                         Spacer()
                         NumberField(title: "Optional", value: typed($averageHR, $hrTyped), width: 90, decimal: false)
                             .accessibilityLabel("Average heart rate")
                     }
+                    if hrImplausible {
+                        note("A heart rate is between 30 and 230.", id: "log-activity-hr-note")
+                    }
                     HStack {
                         Text("Steps")
                         Spacer()
                         NumberField(title: "Optional", value: typed($steps, $stepsTyped), width: 90, decimal: false)
                             .accessibilityLabel("Steps")
+                    }
+                    if stepsImplausible {
+                        note("More than \(Self.stepsPerMinute) steps a minute. Check the steps or the minutes.",
+                             id: "log-activity-steps-note")
                     }
                 } footer: {
                     if filled { Text("Filled in from Apple Health.") }
@@ -64,11 +78,33 @@ struct LogActivitySheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { save() }.disabled(kind.isEmpty || (minutes ?? 0) <= 0)
+                    Button("Save") { save() }.disabled(!canSave)
                 }
             }
             .task(id: "\(start.timeIntervalSince1970)-\(minutes ?? 0)") { await fill() }
         }
+    }
+
+    /// Faster than a sprint cadence for a whole session is a typing slip.
+    static let stepsPerMinute = 220
+
+    private var end: Date { start.addingTimeInterval((minutes ?? 0) * 60) }
+    /// A minute of slack, for a session that ends as it is logged.
+    private var endsInFuture: Bool { end > Date().addingTimeInterval(60) }
+    private var hrImplausible: Bool { averageHR.map { $0 < 30 || $0 > 230 } ?? false }
+    private var stepsImplausible: Bool {
+        guard let steps, let minutes, minutes > 0 else { return false }
+        return steps > minutes * Double(Self.stepsPerMinute)
+    }
+    private var canSave: Bool {
+        !kind.isEmpty && (minutes ?? 0) > 0 && !endsInFuture && !hrImplausible && !stepsImplausible
+    }
+
+    private func note(_ text: String, id: String) -> some View {
+        Label(text, systemImage: "exclamationmark.circle")
+            .font(.footnote)
+            .foregroundStyle(Palette.warning)
+            .accessibilityIdentifier(id)
     }
 
     /// A field's binding that remembers the person typed in it.

@@ -15,13 +15,15 @@ struct RoutineCardsRow: View {
             HStack(alignment: .top, spacing: 12) {
                 ForEach(model.routines) { routine in
                     RoutineCard(routine: routine, edit: { edit(routine) }, start: { live.start(routine: routine) })
-                        .frame(width: cardWidth)
+                        .containerRelativeFrame(.horizontal) { width, _ in fitted(cardWidth, in: width) }
                         .frame(maxHeight: .infinity, alignment: .top)
                 }
                 EndCard(title: "New", systemImage: "plus") {
                     edit(Routine(name: "", items: []))
                 }
-                .frame(width: model.routines.isEmpty ? cardWidth : cardWidth * 0.6)
+                .containerRelativeFrame(.horizontal) { width, _ in
+                    fitted(model.routines.isEmpty ? cardWidth : cardWidth * 0.6, in: width)
+                }
                 .accessibilityLabel("New routine")
                 .accessibilityIdentifier("routine-new")
                 if !model.routines.isEmpty {
@@ -31,7 +33,7 @@ struct RoutineCardsRow: View {
                         EndCardLabel(title: "See all", systemImage: "list.bullet")
                     }
                     .buttonStyle(.plain)
-                    .frame(width: cardWidth * 0.6)
+                    .containerRelativeFrame(.horizontal) { width, _ in fitted(cardWidth * 0.6, in: width) }
                     .accessibilityLabel("All routines")
                     .accessibilityIdentifier("routine-see-all")
                 }
@@ -42,6 +44,12 @@ struct RoutineCardsRow: View {
         .scrollIndicators(.hidden)
         .scrollTargetBehavior(.viewAligned)
         .contentMargins(.horizontal, 16, for: .scrollContent)
+    }
+
+    /// At large text a card grows with it, but never past the screen less a peek
+    /// of the next card, so its Start button is never cut off.
+    private func fitted(_ wanted: CGFloat, in width: CGFloat) -> CGFloat {
+        min(wanted, width - 32 - 24)
     }
 }
 

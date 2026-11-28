@@ -157,7 +157,8 @@ final class CalendarEffortTests: XCTestCase {
         if answered { XCTAssertTrue(label.contains("pain 3"), label) }
         // Today is chosen already: its sessions are listed under the grid.
         XCTAssertTrue(today.isSelected)
-        let lowerB = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Lower B'")).firstMatch
+        // The session's row, not the routine's card of the same name.
+        let lowerB = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Lower B' AND label CONTAINS ' sets'")).firstMatch
         scrollTo(app, lowerB)
         XCTAssertTrue(lowerB.waitForExistence(timeout: 3))
         shot("11-calendar-day")

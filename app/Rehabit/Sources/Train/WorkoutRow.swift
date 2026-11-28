@@ -5,20 +5,24 @@ import SwiftUI
 /// time, a "6 ex · 24 sets" line (or the activity's line), and a small effort ring.
 /// Used by the history list and by a day of the month view.
 struct WorkoutRow: View {
+    @Environment(AppModel.self) private var model
     let workout: Workout
     /// From `workoutTallies()`, worked out once for the whole list.
     let tally: WorkoutTally?
     let unit: WeightUnit
     /// The weekday with the time, in the week list; the time alone under a chosen day.
     var showsWeekday = true
-    @ScaledMetric(relativeTo: .body) private var iconWidth: CGFloat = 28
+    @ScaledMetric(relativeTo: .body) private var iconWidth: CGFloat = 24
 
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
+                .resizable()
+                .scaledToFit()
                 .symbolRenderingMode(.hierarchical)
                 .foregroundStyle(Color.accentColor)
-                .frame(width: iconWidth)
+                // The icon stops growing at large text, so the words keep the width.
+                .frame(width: min(iconWidth, 30), height: min(iconWidth, 30))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 ViewThatFits(in: .horizontal) {
@@ -58,12 +62,26 @@ struct WorkoutRow: View {
     /// "6 ex · 24 sets", or "Running · 5.01 km · 31 min".
     private var meta: String {
         if let activity = workout.activity {
-            return Format.activityLine(activity, minutes: workout.minutes, unit: unit)
+            var line = Format.activityLine(activity, minutes: workout.minutes, unit: unit)
+            if let counted = countedAs { line += " · " + counted }
+            return line
         }
         let tally = tally ?? WorkoutTally()
         var parts = ["\(tally.exercises) ex", Format.count(tally.sets, "set")]
         if let minutes = workout.minutes, minutes >= 1 { parts.append(Format.duration(minutes: minutes)) }
         return parts.joined(separator: " · ")
+    }
+
+    /// "counts as Cycling" when the person chose a kind, "not counted" when it adds no load.
+    /// Worked out only for an activity's row, and only when the row is shown.
+    private var countedAs: String? {
+        guard let activity = workout.activity else { return nil }
+        if activity.countsAs == AppModel.notCounted { return "not counted" }
+        if let load = model.activityLoad(for: workout), load.effectiveReps == 0 { return "not counted" }
+        if let kind = activity.countsAs, let name = model.activityKinds.first(where: { $0.id == kind })?.name {
+            return "counts as \(name)"
+        }
+        return nil
     }
 
     private var label: String {

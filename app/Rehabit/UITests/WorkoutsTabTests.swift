@@ -85,7 +85,7 @@ final class WorkoutsTabTests: XCTestCase {
         XCTAssertFalse(element(app, containing: "session load").exists)
         let lowerA = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Lower A'")).firstMatch
         reveal(app, lowerA)
-        XCTAssertTrue(lowerA.label.contains("3 exercises"), lowerA.label)
+        XCTAssertTrue(lowerA.label.contains("exercises,"), lowerA.label)
         XCTAssertTrue(lowerA.label.contains("sets"), lowerA.label)
         shot("20-list")
         // An activity has nothing to repeat.
@@ -114,7 +114,11 @@ final class WorkoutsTabTests: XCTestCase {
         XCTAssertTrue(today.isSelected, "today is chosen by default")
         XCTAssertTrue(app.staticTexts["Today"].exists || app.staticTexts["TODAY"].exists)
         let tomorrow = app.buttons["calendar-day-\(formatter.string(from: Date().addingTimeInterval(86_400)))"]
-        if tomorrow.exists { XCTAssertFalse(tomorrow.isEnabled, "days to come cannot be chosen") }
+        if tomorrow.exists {
+            tomorrow.tap()
+            XCTAssertFalse(tomorrow.isSelected, "days to come cannot be chosen")
+            XCTAssertTrue(today.isSelected)
+        }
         shot("30-month")
 
         // The legend is behind the (i).

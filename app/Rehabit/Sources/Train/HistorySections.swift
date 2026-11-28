@@ -105,6 +105,8 @@ struct HistorySections: View {
             let from = week.start.start(), to = week.end.start()
             name = (from..<to.addingTimeInterval(1)).formatted(.interval.month(.abbreviated).day())
         }
+        // This week's numbers are in its tiles already.
+        if week.start == thisWeek { return Text(name) }
         let sets = week.workouts.reduce(0) { $0 + (tallies[$1.id]?.sets ?? 0) }
         var parts = [name, Format.count(week.workouts.count, "session")]
         if sets > 0 { parts.append(Format.count(sets, "set")) }
@@ -122,26 +124,62 @@ struct WeekStats: View {
         let week = model.weekSummary(from: start, to: start.adding(6))
         let unit = model.profile.unit
         let showsLoad = week.effortSessions > 0 && week.effortSessions * 2 >= week.sessions
+        // Side by side only when every number and word fits whole; then two by
+        // two; then one under another. Never cut short ("14,5…").
         ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: 12) { tiles(week, unit: unit, load: showsLoad) }
+            HStack(alignment: .top, spacing: 16) {
+                tiles(week, unit: unit, load: showsLoad).fixedSize()
+            }
+            Grid(alignment: .topLeading, horizontalSpacing: 16, verticalSpacing: 10) {
+                GridRow { sessions(week); sets(week) }
+                GridRow { volume(week, unit: unit); if showsLoad { load(week) } }
+            }
+            .fixedSize()
             VStack(alignment: .leading, spacing: 10) { tiles(week, unit: unit, load: showsLoad) }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 4)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("train-week-stats")
     }
 
     @ViewBuilder
-    private func tiles(_ week: WeekSummary, unit: WeightUnit, load: Bool) -> some View {
-        StatTile(value: "\(week.sessions)", label: week.sessions == 1 ? "session" : "sessions")
-        StatTile(value: "\(week.workingSets)", label: "working sets")
-        StatTile(value: Format.weight(week.volumeKg, unit, decimals: false), label: "volume")
-        if load {
-            HStack(alignment: .top, spacing: 2) {
-                StatTile(value: Int(week.sessionLoad.rounded()).formatted(), label: "session load")
-                InfoButton(topic: .sessionLoad)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+    private func tiles(_ week: WeekSummary, unit: WeightUnit, load showsLoad: Bool) -> some View {
+        sessions(week)
+        sets(week)
+        volume(week, unit: unit)
+        if showsLoad { load(week) }
+    }
+
+    private func sessions(_ week: WeekSummary) -> some View {
+        WeekTile(value: "\(week.sessions)", label: week.sessions == 1 ? "session" : "sessions")
+    }
+    private func sets(_ week: WeekSummary) -> some View {
+        WeekTile(value: "\(week.workingSets)", label: "working sets")
+    }
+    private func volume(_ week: WeekSummary, unit: WeightUnit) -> some View {
+        WeekTile(value: Format.weight(week.volumeKg, unit, decimals: false), label: "volume")
+    }
+    private func load(_ week: WeekSummary) -> some View {
+        HStack(alignment: .top, spacing: 2) {
+            WeekTile(value: Int(week.sessionLoad.rounded()).formatted(), label: "session load")
+            InfoButton(topic: .sessionLoad)
         }
+    }
+}
+
+/// A number and what it counts, never shortened: it wraps or the row stacks instead.
+private struct WeekTile: View {
+    let value: String
+    let label: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value)
+                .font(.title2.bold().monospacedDigit())
+                .fontDesign(.rounded)
+            Text(label).font(.footnote).foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
     }
 }

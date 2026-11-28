@@ -67,7 +67,10 @@ final class ImportedPainTests: XCTestCase {
         // Nothing else changed by accident.
         XCTAssertFalse(app.textFields.firstMatch.exists, "still read-only")
         let summaryAfter = app.staticTexts.allElementsBoundByIndex.map(\.label)
-        XCTAssertEqual(Set(summaryBefore).subtracting(summaryAfter), [], "the set's numbers are as they were")
+        // The live workout's clock above the tab bar ticks on; it is not the set's.
+        let clock = NSPredicate(format: "SELF MATCHES '^[0-9]+:[0-9]{2}.*'")
+        XCTAssertEqual(Set(summaryBefore).subtracting(summaryAfter).filter { !clock.evaluate(with: $0) }, [],
+                       "the set's numbers are as they were")
 
         // Leave and come back: the app is closed and opened again on the same file.
         app.terminate()
