@@ -15,18 +15,17 @@ struct TodayView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
+                let today = model.today()
                 LazyVStack(spacing: 16) {
                     WeekStrip()
                     if model.workouts.isEmpty && model.injuries.isEmpty && model.active == nil {
                         firstRun
                     } else {
-                        if model.active == nil { upNext }
-                        checkIns
-                        ForEach(model.injuries.filter { $0.isActive && !($0.plan?.isEmpty ?? true) }) { injury in
-                            PlanCard(injury: injury)
-                        }
-                        WatchCard()
-                        attention
+                        if !today.workoutInProgress { upNext(today) }
+                        checkIns(today)
+                        ForEach(today.plans) { PlanCard(glance: $0) }
+                        WatchCard(lines: today.tissueLines, recovery: today.recovery, hasLoad: !today.tissues.isEmpty || !model.workouts.isEmpty)
+                        attention(today)
                         thisWeek
                     }
                 }
@@ -73,16 +72,17 @@ struct TodayView: View {
         }
     }
 
-    /// One primary action: the routine done longest ago, or an empty workout.
-    private var upNext: some View {
-        let next = model.routines.min { ($0.lastUsed ?? .distantPast) < ($1.lastUsed ?? .distantPast) }
-        return DashboardCard(eyebrow: "Up next", title: next?.name ?? "A new workout", systemImage: "dumbbell.fill") {
-            if let next {
-                Text("\(Format.count(Set(next.items.map(\.exercise)).count, "exercise")) · \(next.lastUsed.map { "last done \($0.formatted(.relative(presentation: .named)))" } ?? "not done yet")")
-                    .font(.subheadline).foregroundStyle(.secondary)
-            }
+    /// One primary action: the plan's rehab session when one is due, else the
+    /// routine done longest ago, else an empty workout.
+    private func upNext(_ today: TodaySummary) -> some View {
+        let planned = today.plans.first { $0.routine != nil }
+        let routine = planned?.routine ?? today.suggestion?.routine
+        let reason = planned.flatMap { glance in glance.sessionsText.map { "\(glance.injury.label) · \($0)" } }
+            ?? today.suggestion?.reason
+        return DashboardCard(eyebrow: "Up next", title: routine?.name ?? "A new workout", systemImage: "dumbbell.fill") {
+            if let reason { Text(reason).font(.subheadline).foregroundStyle(.secondary) }
             Button {
-                if let next { live.start(routine: next) } else { live.startEmpty() }
+                if let routine { live.start(routine: routine) } else { live.startEmpty() }
             } label: {
                 Text("Start").frame(maxWidth: .infinity)
             }
@@ -90,7 +90,7 @@ struct TodayView: View {
             .controlSize(.large)
             .accessibilityIdentifier("today-start")
             HStack {
-                if next != nil { Button("Empty workout") { live.startEmpty() } }
+                if routine != nil { Button("Empty workout") { live.startEmpty() } }
                 Button("Log activity") { loggingActivity = true }
             }
             .buttonStyle(.bordered)
@@ -98,8 +98,8 @@ struct TodayView: View {
         }
     }
 
-    @ViewBuilder private var checkIns: some View {
-        let due = model.checkInRound
+    @ViewBuilder private func checkIns(_ today: TodaySummary) -> some View {
+        let due = today.due
         if !due.isEmpty {
             Button { answering = true } label: {
                 DashboardCard(eyebrow: "Check in", title: due.count == 1 ? "How does \(due[0].injury.label) feel?"
@@ -112,7 +112,7 @@ struct TodayView: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("today-checkins")
-        } else if let next = model.reminderRounds.min(by: { $0.fireAt < $1.fireAt }) {
+        } else if let next = today.nextRound {
             Label("Next check-in: \(next.injuryLabels.joined(separator: ", ")), \(next.fireAt.formatted(.relative(presentation: .named)))",
                   systemImage: "waveform.path.ecg")
                 .font(.footnote).foregroundStyle(.secondary)
@@ -120,20 +120,23 @@ struct TodayView: View {
         }
     }
 
-    @ViewBuilder private var attention: some View {
-        let overlaps = model.sessionOverlaps.count
-        if sync.inbox != nil || overlaps > 0 {
+    @ViewBuilder private func attention(_ today: TodaySummary) -> some View {
+        if sync.inbox != nil || today.overlaps > 0 || today.unreadable > 0 {
             DashboardCard(eyebrow: "Needs attention", systemImage: "exclamationmark.circle", tint: Palette.warning) {
                 if let waiting = sync.inbox {
                     IncomingCard(records: waiting) { reviewingInbox = true }
                 }
-                if overlaps > 0 {
+                if today.overlaps > 0 {
                     Button { reviewingOverlaps = true } label: {
-                        Label(overlaps == 1 ? "Your watch and Rehabit both recorded a visit"
-                              : "Your watch and Rehabit both recorded \(overlaps) visits", systemImage: "applewatch")
+                        Label(today.overlaps == 1 ? "A session was recorded twice" : "\(today.overlaps) sessions were recorded twice",
+                              systemImage: "applewatch")
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .accessibilityIdentifier("overlap-card")
+                }
+                if today.unreadable > 0 {
+                    Label("\(today.unreadable) records need a newer version of Rehabit", systemImage: "questionmark.folder")
+                        .font(.subheadline).foregroundStyle(.secondary)
                 }
             }
         }
@@ -215,31 +218,47 @@ private struct DayDot: View {
 
 // MARK: - Plan card
 
-/// An injury's plan at a glance: its limits, the nearest milestone and the next visit.
+/// An injury's plan at a glance: its limits, the next milestone and the next visit.
 struct PlanCard: View {
-    @Environment(AppModel.self) private var model
-    let injury: Injury
+    let glance: PlanGlance
 
     var body: some View {
-        let plan = injury.plan ?? InjuryPlan()
-        let nextMilestone = model.milestones(for: injury).first { !$0.isReached }
-        let day = Day(Date()).days(since: injury.onset) + 1
         NavigationLink {
-            InjuryDetailView(injuryID: injury.id)
+            InjuryDetailView(injuryID: glance.injury.id)
         } label: {
-            DashboardCard(eyebrow: "Your plan · day \(day)", title: injury.label, systemImage: "bandage.fill", tint: Palette.injury) {
-                if let rule = model.ruleText(for: injury) {
-                    Label(rule, systemImage: "gauge.with.dots.needle.33percent")
-                        .font(.subheadline)
+            DashboardCard(eyebrow: "Your plan · day \(glance.daysSinceOnset + 1)", title: glance.injury.label,
+                          systemImage: "bandage.fill", tint: Palette.injury) {
+                if !glance.limits.isEmpty {
+                    WrapStack(spacing: 6) {
+                        ForEach(glance.limits, id: \.self) { limit in
+                            Text(limit)
+                                .font(.footnote.weight(.medium))
+                                .padding(.horizontal, 10).padding(.vertical, 4)
+                                .background(Palette.injury.opacity(0.14), in: Capsule())
+                        }
+                    }
                 }
-                if let milestone = nextMilestone {
-                    Label(milestone.milestone.title.isEmpty ? milestone.sentence : milestone.milestone.title, systemImage: "flag")
-                        .font(.subheadline)
+                if let next = glance.nextMilestone {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Label(next.milestone.title.isEmpty ? next.sentence : next.milestone.title, systemImage: "flag")
+                                .font(.subheadline).lineLimit(2)
+                            Spacer(minLength: 8)
+                            Text("\(glance.milestonesReached) of \(glance.milestones)").font(.footnote).foregroundStyle(.secondary)
+                        }
+                        if let fraction = next.fraction {
+                            ProgressView(value: fraction).tint(Palette.injury)
+                        }
+                    }
                 }
-                if let visit = plan.nextVisit {
-                    Label(visit == Day(Date()) ? "Visit today" : "Next visit \(visit.readable)", systemImage: "calendar.badge.clock")
+                if let text = glance.sessionsText, let routine = glance.routine {
+                    Label("\(routine.name) · \(text)", systemImage: "repeat").font(.subheadline)
+                }
+                if let visit = glance.nextVisit, let days = glance.daysToVisit, days >= 0 {
+                    Label(days == 0 ? "Visit today" : days == 1 ? "Visit tomorrow" : "Next visit \(visit.readable)",
+                          systemImage: "calendar.badge.clock")
                         .font(.subheadline)
-                        .foregroundStyle(visit == Day(Date()) ? Palette.warning : .primary)
+                        .foregroundStyle(days == 0 ? Palette.warning : .primary)
                 }
             }
         }
@@ -250,49 +269,34 @@ struct PlanCard: View {
 
 // MARK: - Watch
 
-/// Only what is outside usual: tissues loaded well above or below their usual
-/// week (injured ones first), and recovery readings outside their usual range.
+/// Only what is outside its own usual: tissues (injured ones always) and
+/// recovery readings. Describes; gives no verdict.
 struct WatchCard: View {
-    @Environment(AppModel.self) private var model
+    let lines: [TissueLine]
+    let recovery: [RecoveryReading]
+    let hasLoad: Bool
 
     var body: some View {
-        let injured = Set(model.injuries.filter(\.isActive).flatMap { injury in
-            injury.tissues.flatMap { tissue in injury.side.bodySides.map { tissue + "|" + $0.rawValue } }
-        })
-        let weeks = model.tissueWeeks()
-        let flagged = weeks.filter { week in
-            guard let ratio = week.ratio else { return false }
-            return ratio >= 1.5 || (injured.contains(week.id) && ratio >= 1.2)
-        }
-        .sorted { (injured.contains($0.id) ? 1 : 0, $0.ratio ?? 0) > (injured.contains($1.id) ? 1 : 0, $1.ratio ?? 0) }
-        let recovery = model.recoveryReadings().filter(\.isOutsideUsual)
-        if !weeks.isEmpty || !recovery.isEmpty {
-            DashboardCard(eyebrow: "Load and recovery", systemImage: "chart.bar.xaxis") {
-                if flagged.isEmpty && recovery.isEmpty {
+        if hasLoad || !recovery.isEmpty {
+            DashboardCard(eyebrow: "Load and recovery", systemImage: "chart.bar.xaxis", accessory: { InfoButton(topic: .usualWeek) }) {
+                if lines.isEmpty && recovery.isEmpty {
                     Text("Within your usual").font(.subheadline).foregroundStyle(.secondary)
                 }
-                ForEach(flagged.prefix(4)) { week in
-                    HStack(spacing: 10) {
-                        if injured.contains(week.id) {
-                            Image(systemName: "bandage.fill").foregroundStyle(Palette.injury).font(.caption)
-                        }
-                        Text(week.side == .both ? week.tissue.name : "\(Format.side(week.side)) \(week.tissue.name.lowercased())")
-                            .font(.subheadline).lineLimit(1)
-                        Spacer(minLength: 8)
-                        RatioBar(ratio: week.ratio)
-                        Text(String(format: "%.1f×", week.ratio ?? 0)).font(.subheadline.monospacedDigit())
+                ForEach(lines.prefix(5)) { line in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Image(systemName: line.isInjured ? "bandage.fill" : line.reading == .below ? "arrow.down.right" : "arrow.up.right")
+                            .font(.caption)
+                            .foregroundStyle(line.isInjured ? Palette.injury : Palette.load(line.reading == .below ? 0.5 : 1.6))
+                            .accessibilityHidden(true)
+                        Text(line.sentence).font(.subheadline).fixedSize(horizontal: false, vertical: true)
                     }
-                    .accessibilityElement(children: .combine)
                 }
                 ForEach(recovery) { reading in
-                    HStack {
-                        Image(systemName: "heart.text.square").foregroundStyle(Palette.warning).font(.caption)
-                        Text(reading.name).font(.subheadline)
-                        Spacer()
-                        Text(reading.recentMean > reading.usualHigh ? "above usual" : "below usual")
-                            .font(.subheadline).foregroundStyle(.secondary)
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Image(systemName: "heart.text.square").font(.caption).foregroundStyle(Palette.warning).accessibilityHidden(true)
+                        Text("\(reading.name): \(reading.recentMean > reading.usualHigh ? "above" : "below") its usual range")
+                            .font(.subheadline)
                     }
-                    .accessibilityElement(children: .combine)
                 }
             }
             .accessibilityIdentifier("watch-card")

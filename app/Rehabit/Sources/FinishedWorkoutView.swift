@@ -218,6 +218,10 @@ struct ActivitySection: View {
             }
             if let steps = activity.steps { LabeledContent("Steps", value: steps.formatted(.number.precision(.fractionLength(0)))) }
             if let kcal = activity.calories { LabeledContent("Calories", value: "\(Int(kcal.rounded())) kcal") }
+            if let pair = model.activityOverlaps.first(where: { $0.other.id == workout.id }) {
+                Label("Counted once with \(pair.counted.title)", systemImage: "link")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
             if activity.countsAs == AppModel.notCounted {
                 Text("Not counted as load: you chose to leave it out")
                     .font(.subheadline)

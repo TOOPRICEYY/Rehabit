@@ -11,17 +11,25 @@ struct OverlapReviewView: View {
 
     var body: some View {
         let overlaps = model.sessionOverlaps
+        let activities = model.activityOverlaps
         NavigationStack {
             List {
-                if overlaps.isEmpty {
+                ForEach(activities) { pair in
+                    Section {
+                        LabeledContent(pair.counted.title, value: pair.counted.start.formatted(date: .abbreviated, time: .shortened))
+                        LabeledContent(pair.other.title, value: pair.other.start.formatted(date: .abbreviated, time: .shortened))
+                        Button("Delete \(pair.other.title)", role: .destructive) { model.deleteWorkout(pair.other) }
+                        Button("These were two sessions") { model.keep(pair) }
+                    } header: {
+                        Text("Recorded twice")
+                    } footer: {
+                        Text("Counted once, as \(pair.counted.title).")
+                    }
+                }
+                if overlaps.isEmpty && activities.isEmpty {
                     Section {
                         Text("Nothing left to review.")
                             .foregroundStyle(.secondary)
-                    }
-                } else {
-                    Section {
-                    } footer: {
-                        Text("Your watch recorded a session at the same time as one logged in Rehabit. Nothing is changed until you choose below.")
                     }
                 }
                 ForEach(overlaps) { overlap in
