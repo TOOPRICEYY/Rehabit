@@ -92,6 +92,10 @@ public final class AppModel {
     private var nameIndex: [String: [WorkoutSet]]?
     /// Body weight by day, oldest first, one value a day. Built when first needed.
     private var massSeries: [(day: Day, kg: Double)]?
+    /// Each tissue's own weekly limits (Today.swift), for one day and one state
+    /// of the stored records. They rest on weeks at least a fortnight old, so
+    /// a set typed now does not change them.
+    private var weekLimitCache: (revision: Int, day: Day, limits: [String: (low: Double, high: Double)])?
 
     /// How long each kind of question stays on the list before it counts as missed.
     /// "Right after the session" answered the next day would be a different reading.
@@ -460,6 +464,9 @@ public final class AppModel {
         if removingUnfinished { for set in unfinishedSets { removeSet(id: set.id) } }
         // Rows added and never filled in were not done: they are not kept.
         for set in activeSets where set.isBlank { removeSet(id: set.id) }
+        // Nor is a row a routine laid out that was never touched or ticked: it
+        // holds last time's numbers, and keeping it would log work not done.
+        for set in activeSets where set.planned == true && !set.isDone { removeSet(id: set.id) }
         pruneSupersets()
         for var set in activeSets where set.planned != nil { set.planned = nil; update(set) }
         guard var workout = active else { return [] }
@@ -655,6 +662,20 @@ public final class AppModel {
         return (end, ledger.tissueDays(sets, through: end).filter { end.days(since: $0.day) < days && $0.day <= end })
     }
 
+    /// Daily tissue load, walking and activities included, over a long stretch.
+    func fullTissueDays(from: Day, through end: Day) -> [TissueDay] {
+        let sets = (ledgerHistory().map(\.set) + walkingHistory() + activityHistory()).filter { $0.day >= from && $0.day <= end }
+        return ledger.tissueDays(sets, through: end).filter { $0.day <= end }
+    }
+
+    func cachedWeekLimits() -> [String: (low: Double, high: Double)] {
+        let day = Day(now(), in: zone)
+        if let held = weekLimitCache, held.revision == revision, held.day == day { return held.limits }
+        let limits = ownWeekLimits()
+        weekLimitCache = (revision, day, limits)
+        return limits
+    }
+
     /// The first day anything was logged or counted: a set, or steps.
     var firstRecordedDay: Day? {
         [firstTrainingDay, firstStepDay].compactMap { $0 }.min()
@@ -664,6 +685,8 @@ public final class AppModel {
     private var firstTrainingDay: Day? {
         [allSets.map(\.workoutDay).min(), workouts.filter { $0.activity != nil }.map(\.startDay).min()].compactMap { $0 }.min()
     }
+
+    var firstStepReading: Day? { firstStepDay }
 
     private var firstStepDay: Day? {
         dailyMetrics(MetricName.steps).filter { $0.value > 0 }.map(\.day).min()

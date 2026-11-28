@@ -31,6 +31,13 @@ Nothing here is clinical advice. The numbers are starting values, labelled as se
   session effort, a calendar, an injury timeline and a report in Markdown for a therapist,
   recovery readings (heart-rate variability, resting heart rate, sleep, steps) against the
   person's own last four weeks. These describe; none of them scores or advises.
+  One summary for the first screen (`AppModel.today()`): the routine done longest ago,
+  questions due, each plan at a glance (limits, the last session against them, the next
+  milestone as numbers), and tissue weeks worth a line. A tissue's week is called above
+  or below usual only against its own weeks: beyond 19 in 20 of the weekly ratios of its
+  last year, and at least a fifth from usual, once it has thirty such weeks. A fixed band
+  around 1 fired in most ordinary fortnights. An injured tissue is always listed.
+  A usual week that cannot be worked out yet is unknown, never shown as zero.
 - **Data.** SQLite storage, a JSON snapshot two devices can merge (the newer change wins,
   deletions included), Hevy and Garmin import, a spreadsheet export, deleted workouts kept
   for 30 days, and inbox files prepared on the Mac that the person imports with a tap.

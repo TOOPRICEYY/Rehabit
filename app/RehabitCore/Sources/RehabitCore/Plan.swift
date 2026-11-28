@@ -199,6 +199,32 @@ public struct MilestoneProgress: Identifiable, Equatable, Sendable {
     public let sentence: String
     public var id: String { milestone.id }
     public var isReached: Bool { reachedOn != nil }
+
+    /// Which of a milestone's numbers a bar shows.
+    public enum Measure: String, Sendable { case load, count }
+
+    /// The part of the milestone furthest from met, as numbers for a bar: the
+    /// load in the milestone's unit, or the reps (seconds for a hold). Nil for
+    /// a milestone with no number, or when its exercise has not been logged.
+    /// A pain limit is not a distance and is not in it.
+    public var measure: Measure? { numbers?.measure }
+    public var current: Double? { numbers?.current }
+    public var target: Double? { numbers?.target }
+    /// 0 to 1: how far the closest set is toward the number furthest from met. 1 once reached.
+    public var fraction: Double? {
+        if isReached { return 1 }
+        return numbers.map { min(1, max(0, $0.current / $0.target)) }
+    }
+
+    private var numbers: (measure: Measure, current: Double, target: Double)? {
+        var parts: [(measure: Measure, current: Double, target: Double)] = []
+        if let need = milestone.loadValue, need > 0 {
+            let have = set.flatMap { s in s.loadValue.map { $0 * s.loadUnit.kilograms / milestone.loadUnit.kilograms } }
+            if set != nil { parts.append((.load, have ?? 0, need)) }
+        }
+        if let need = milestone.count, need > 0, let set { parts.append((.count, set.count ?? 0, need)) }
+        return parts.min { $0.current / $0.target < $1.current / $1.target }
+    }
 }
 
 extension AppModel {

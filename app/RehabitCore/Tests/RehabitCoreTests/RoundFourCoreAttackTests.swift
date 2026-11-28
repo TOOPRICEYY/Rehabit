@@ -5,7 +5,7 @@ import XCTest
 /// Made-up data only.
 final class RoundFourCoreAttackTests: XCTestCase {
     let zone = TimeZone(identifier: "America/Detroit")!
-    var now = Date(timeIntervalSince1970: 1_795_000_000)   // 2026-11-17
+    var now = Date(timeIntervalSince1970: 1_795_000_000)   // 2026-11-18
 
     // MARK: StepWeighting
 

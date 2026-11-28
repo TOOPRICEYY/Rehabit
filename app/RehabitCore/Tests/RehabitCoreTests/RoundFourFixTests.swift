@@ -4,7 +4,7 @@ import XCTest
 /// Round four: defects found by reading the code, each fixed with the test that shows it. Made-up data only.
 final class RoundFourFixTests: XCTestCase {
     let detroit = TimeZone(identifier: "America/Detroit")!
-    var now = Date(timeIntervalSince1970: 1_795_000_000)   // 2026-11-17 in Detroit
+    var now = Date(timeIntervalSince1970: 1_795_000_000)   // 2026-11-18 in Detroit
 
     func model(_ store: Store? = nil, zone: TimeZone? = nil) throws -> AppModel {
         AppModel(store: try store ?? Store(path: ":memory:"), zone: zone ?? detroit, now: { self.now })
