@@ -70,16 +70,18 @@ final class CalendarEffortTests: XCTestCase {
     func testEffortAskedSavedAndEdited() {
         let app = launch()
         finishDemoWorkout(app)
-        let prompt = app.staticTexts["effort-question"]
-        XCTAssertTrue(prompt.waitForExistence(timeout: 20))
+        // One Session done sheet: pain first, then how hard it was, in whole numbers.
+        let done = app.buttons["session-done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 20))
+        let seven = any(app, "Effort 7")
+        for _ in 0..<4 where !(seven.exists && seven.isHittable) { app.swipeUp() }
         shot("01-effort-prompt")
-        any(app, "Effort 6.5").tap()
+        seven.tap()
         shot("02-effort-chosen")
-        app.buttons["effort-save"].tap()
-        closeCheckIns(app)
+        done.tap()
 
         openFinished(app, "Lower B")
-        XCTAssertTrue(app.staticTexts["Effort 6.5 of 10"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Effort 7 of 10"].waitForExistence(timeout: 3))
         shot("03-finished-effort")
         app.navigationBars.buttons["Edit"].tap()
         any(app, "Effort 8").tap()
@@ -92,11 +94,10 @@ final class CalendarEffortTests: XCTestCase {
     func testEffortSkippedInDark() {
         let app = launch(dark: true)
         finishDemoWorkout(app)
-        let prompt = app.staticTexts["effort-question"]
-        XCTAssertTrue(prompt.waitForExistence(timeout: 20))
+        let done = app.buttons["session-done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 20))
         shot("05-effort-prompt-dark")
-        app.navigationBars["Session effort"].buttons["Skip"].tap()
-        closeCheckIns(app)
+        done.tap()                               // nothing chosen: no effort saved
         openFinished(app, "Lower B")
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Effort'")).firstMatch.exists)
         shot("06-finished-no-effort-dark")

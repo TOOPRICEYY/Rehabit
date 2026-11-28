@@ -46,13 +46,14 @@ final class RoundOneBatchTwoTests: XCTestCase {
     func testStepperAddsTheLoadStep() {
         let app = open()
         let weight = app.textFields["Set 1, Goblet Squat (Dumbbell), pounds"].firstMatch
-        XCTAssertEqual(weight.value as? String, "40")
+        let start = weight.value as? String
+        XCTAssertEqual(start, "35")             // the last session's load
         weight.tap()
         let plus = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Plus'")).firstMatch
         XCTAssertTrue(plus.waitForExistence(timeout: 3))
         shot("03-step-bar")
         plus.tap()
-        XCTAssertNotEqual(weight.value as? String, "40")
+        XCTAssertNotEqual(weight.value as? String, start)
         shot("04-stepped")
     }
 
@@ -84,7 +85,7 @@ final class RoundOneBatchTwoTests: XCTestCase {
         let weight = app.textFields["Set 1, Goblet Squat (Dumbbell), kilograms"].firstMatch
         XCTAssertTrue(weight.waitForExistence(timeout: 3))
         let kg = Double((weight.value as? String) ?? "") ?? 0
-        XCTAssertEqual(kg, 18.1, accuracy: 0.6)
+        XCTAssertEqual(kg, 15.9, accuracy: 0.6)   // 35 lb
         shot("07-kg")
     }
 }
