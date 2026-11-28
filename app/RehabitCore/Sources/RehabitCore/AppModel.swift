@@ -3,27 +3,6 @@ import Foundation
 import Observation
 #endif
 
-/// One tissue and side over the last week, against its own previous four weeks.
-public struct TissueWeek: Identifiable, Equatable, Sendable {
-    public let tissue: Tissue
-    public let side: Side
-    /// Dose in the last 7 days, in effective reps.
-    public let week: Double
-    /// Mean weekly dose over the 28 days before that. Nil when there is not yet
-    /// a week of history to work it out from: unknown, which is not the same as
-    /// a usual week of nothing (0).
-    public let usualWeek: Double?
-    public var id: String { tissue.id + "|" + side.rawValue }
-    /// Nil when there was no load in the earlier four weeks to compare with, or no history yet.
-    public var ratio: Double? { usualWeek.flatMap { $0 > 0 ? week / $0 : nil } }
-    /// Loaded this week after four known weeks of nothing.
-    public var isNew: Bool { usualWeek == 0 && week > 0 }
-
-    public init(tissue: Tissue, side: Side, week: Double, usualWeek: Double?) {
-        self.tissue = tissue; self.side = side; self.week = week; self.usualWeek = usualWeek
-    }
-}
-
 /// Everything the screens do, with no screen code in it, so it can be tested
 /// without a phone. The views only read these properties and call these methods.
 #if canImport(Observation)
@@ -37,10 +16,10 @@ public final class AppModel {
     public private(set) var routines: [Routine] = []
     public private(set) var active: Workout?
     public private(set) var activeSets: [WorkoutSet] = []
-    public private(set) var lastError: String?
+    public internal(set) var lastError: String?
     /// Records in the database that this version cannot read. They are kept and exported.
     public private(set) var unreadableCount = 0
-    /// Bumped when the clock should be read again; see `refreshClock()`.
+    /// Bumped when the now() should be read again; see `refreshClock()`.
     public private(set) var tick = 0
     /// Exercises in the workout in progress whose left and right sides were linked
     /// or unlinked by hand. The rest follow `defaultLinked(_:)`. Kept with the
@@ -67,7 +46,7 @@ public final class AppModel {
     /// Goes up whenever stored records were saved and read back (a workout
     /// finished, a pain check answered, an injury saved, an import), so the
     /// app knows when to write its export for the Mac again.
-    public private(set) var revision = 0
+    public internal(set) var revision = 0
     public var profile: Profile {
         didSet {
             guard profile != oldValue else { return }
@@ -77,25 +56,35 @@ public final class AppModel {
     }
 
     public let library: Library
-    private let store: Store
-    private let ledger: Ledger
-    private let advisor: Advisor
-    private let now: () -> Date
-    private let zone: TimeZone
-    private var allSets: [WorkoutSet] = []
+    let store: Store
+    let ledger: Ledger
+    let advisor: Advisor
+    /// The time now, to the millisecond, and the zone days are read in.
+    let now: () -> Date
+    let zone: TimeZone
+    /// Every set held, of any workout.
+    var allSets: [WorkoutSet] = []
+    /// Goes up whenever what load is worked out from may have changed: a set,
+    /// the profile, a body weight, a day's steps. The caches below are read
+    /// against it, and a screen that reads one of them reads this too, so it
+    /// is drawn again when the number moves.
+    private(set) var loadVersion = 0
     /// Every set of a workout that still exists, in the form the ledger reads.
     /// Built when first needed and thrown away when a set or the profile changes.
-    private var history: [(id: String, set: LedgerSet)]?
+    var history: [(id: String, set: LedgerSet)]? {
+        didSet { if history == nil { loadVersion &+= 1 } }
+    }
     /// Every set held, by exercise name as names are compared. Built when first
     /// needed and thrown away with `history`: lowercasing twelve thousand names
     /// on every keystroke is what made a long history slow.
-    private var nameIndex: [String: [WorkoutSet]]?
+    var nameIndex: [String: [WorkoutSet]]?
     /// Body weight by day, oldest first, one value a day. Built when first needed.
-    private var massSeries: [(day: Day, kg: Double)]?
-    /// Each tissue's own weekly limits (Today.swift), for one day and one state
-    /// of the stored records. They rest on weeks at least a fortnight old, so
-    /// a set typed now does not change them.
-    private var weekLimitCache: (revision: Int, day: Day, limits: [String: (low: Double, high: Double)])?
+    var massSeries: [(day: Day, kg: Double)]?
+    /// What is worked out from the stored records and kept until they change
+    /// (Load.swift). A constant holding a class, so filling it while a screen
+    /// is drawn is not itself a change the screens are told of: each entry is
+    /// read through `revision` or `loadVersion`, which are.
+    let loadCache = LoadCache()
 
     /// How long each kind of question stays on the list before it counts as missed.
     /// "Right after the session" answered the next day would be a different reading.
@@ -118,14 +107,7 @@ public final class AppModel {
         reload()
     }
 
-    var importZone: TimeZone { zone }
-    var importNow: Date { now() }
-    var clock: Date { now() }
-    var localZone: TimeZone { zone }
     var schedule: PainSchedule { PainSchedule(zone: zone, morningHour: profile.morningHour) }
-    func storeChecks(_ checks: [PainCheck]) throws { try store.saveAll(checks) }
-    func storeRoutine(_ routine: Routine) throws { try store.save(routine) }
-    func removeRoutine(id: String) throws { try store.delete(Routine.self, id: id, at: now()) }
     /// Changes the workout in progress (its supersets, the routine it came from) and saves it.
     func changeActive(_ change: (inout Workout) -> Void) {
         guard var workout = active else { return }
@@ -136,12 +118,6 @@ public final class AppModel {
         attempt { try store.save(workout) }
         active = workout
     }
-    func storeSets(_ sets: [WorkoutSet]) throws { try store.saveAll(sets) }
-    func noteError(_ text: String) { lastError = text }
-    func storeImported(_ workout: Workout, sets: [WorkoutSet]) throws -> Bool { try store.addIfNew(workout, sets: sets) }
-    /// Every set held, of any workout, for the progress views (Progress.swift),
-    /// which would otherwise have to ask `sets(of:)` once per workout.
-    var storedSets: [WorkoutSet] { allSets }
 
     /// Every set of an exercise, of any workout. Case and outer spaces in the name do not matter.
     func sets(named exercise: String) -> [WorkoutSet] {
@@ -337,112 +313,6 @@ public final class AppModel {
         allSets.filter { $0.workoutID == workout.id }.sorted { $0.position < $1.position }
     }
 
-    private func ledgerHistory() -> [(id: String, set: LedgerSet)] {
-        if let history { return history }
-        var existing = Set(workouts.map(\.id))
-        if let active { existing.insert(active.id) }
-        // In the workout in progress, once any set has been marked done, the sets
-        // only planned so far are not load yet. With nothing marked, all count.
-        let ticking = usesDoneMarks
-        let built = allSets.filter { existing.contains($0.workoutID) && !(ticking && $0.workoutID == active?.id && !$0.isDone) }
-            .map { (id: $0.id, set: ledger.ledgerSet($0, profile: profile(on: $0.workoutDay))) }
-        history = built
-        return built
-    }
-
-    /// Each day's resting heart rate, the lowest reading of the day.
-    private func restingHeartRates() -> [Day: Double] {
-        var out: [Day: Double] = [:]
-        for m in dailyMetrics(MetricName.restingHeartRate) where m.value > 0 { out[m.day] = min(out[m.day] ?? .infinity, m.value) }
-        return out
-    }
-
-    /// The trusted maximum heart rate: the highest any session recorded, once enough have.
-    private var trustedMaxHR: Double? {
-        ledger.observedMaxHR(workouts.compactMap { ActivitySummary.heartRate($0.activity?.maxHeartRate) })
-    }
-
-    private func ledgerActivity(_ workout: Workout) -> LedgerActivity? {
-        guard let activity = workout.activity else { return nil }
-        // A kind the person chose wins over the watch's type and name; "none" adds nothing.
-        return LedgerActivity(day: workout.startDay, type: activity.type, name: workout.title,
-                              minutes: workout.minutes, averageHR: ActivitySummary.heartRate(activity.averageHeartRate),
-                              countsAs: activity.countsAs,
-                              steps: activity.steps.flatMap { $0 <= ActivitySummary.mostSteps ? $0 : nil })
-    }
-
-    /// `ActivitySummary.countsAs` for a session the person says adds no load.
-    public static let notCounted = "none"
-
-    /// The kinds a session can be counted as, by name.
-    public var activityKinds: [(id: String, name: String)] {
-        // The library's names can carry a note in brackets ("Pickleball (beyond its steps)"); a menu shows the plain name.
-        library.activityRates.keys.sorted().map { id -> (id: String, name: String) in
-            let full = library.pattern(id)?.name ?? id
-            let plain = full.components(separatedBy: " (").first?.trimmingCharacters(in: .whitespaces) ?? full
-            return (id, plain.isEmpty ? full : plain)
-        }
-        .sorted { $0.name < $1.name }
-    }
-
-    /// Sets what a session counts as (a pattern id, `notCounted`, or nil for
-    /// the watch's own type). With `sameName`, every session of the same
-    /// watch type and name gets it too, such as all of Garmin's "Cardio".
-    public func setActivityCountsAs(_ kind: String?, for workout: Workout, sameName: Bool) {
-        guard let activity = workout.activity else { return }
-        let targets = sameName
-            ? workouts.filter { $0.activity?.type == activity.type && $0.title == workout.title }
-            : workouts.filter { $0.id == workout.id }
-        for var target in targets {
-            target.activity?.countsAs = kind
-            update(target)
-        }
-    }
-
-    /// How many sessions share this one's watch type and name.
-    public func sessionsLike(_ workout: Workout) -> Int {
-        guard let type = workout.activity?.type else { return 0 }
-        return workouts.filter { $0.activity?.type == type && $0.title == workout.title }.count
-    }
-
-    /// Sessions with no sets (a run, a ride) as load, once each: of two
-    /// records of one session (`activityOverlaps`) only the better counts.
-    private func activityHistory() -> [LedgerSet] {
-        let twice = Set(activityOverlaps.map(\.other.id))
-        return ledger.activitySets(workouts.filter { !twice.contains($0.id) }.compactMap(ledgerActivity),
-                                   restingHR: restingHeartRates(), maxHR: trustedMaxHR)
-    }
-
-    /// The activity a session with no sets counts as, or nil when it adds no load.
-    func countedPattern(_ workout: Workout) -> String? {
-        guard let item = ledgerActivity(workout), let pattern = ledger.activityPattern(item),
-              library.activityRates[pattern] != nil else { return nil }
-        return pattern
-    }
-
-    /// What a run, ride or other session with no sets adds to load: the
-    /// pattern it counts as, its effective reps, and the tissue with the
-    /// largest share. Nil for a session with sets.
-    public func activityLoad(for workout: Workout) -> (pattern: String?, effectiveReps: Double, tissue: Tissue?)? {
-        guard let item = ledgerActivity(workout) else { return nil }
-        guard let set = ledger.activitySets([item], restingHR: restingHeartRates(), maxHR: trustedMaxHR).first else {
-            return (ledger.activityPattern(item), 0, nil)
-        }
-        let top = library.pattern(set.pattern)?.links.max { $0.share < $1.share }
-        return (set.pattern, (set.reps ?? 0) * (top?.share ?? 1), top.flatMap { library.tissue($0.tissue) })
-    }
-
-    /// Daily steps from every source, the largest reading of each day (phone and
-    /// watch count the same walking), as walking load.
-    private func walkingHistory() -> [LedgerSet] {
-        var steps: [Day: Double] = [:]
-        for m in dailyMetrics(MetricName.steps) where m.value > 0 { steps[m.day] = max(steps[m.day] ?? 0, m.value) }
-        // The heart-rate weighting of each day's steps; the mean when two sources have one.
-        var weights: [Day: [Double]] = [:]
-        for m in dailyMetrics(MetricName.stepHRWeight) where m.value.isFinite && m.value > 0 { weights[m.day, default: []].append(m.value) }
-        return ledger.walkingSets(steps: steps, weights: weights.mapValues { $0.reduce(0, +) / Double($0.count) })
-    }
-
     /// Statements about this set against the history: load jump, layoff, a tissue
     /// coming back from weeks of nothing, an injured tissue being loaded.
     public func advice(for set: WorkoutSet) -> [Advice] {
@@ -626,295 +496,6 @@ public final class AppModel {
     public func painHistory(for injury: Injury) -> [PainCheck] {
         checks.filter { $0.injuryID == injury.id && $0.isAnswered }
     }
-
-    // MARK: Load
-
-    /// Each loaded tissue and side: the last 7 days against its own previous four weeks.
-    public func tissueWeeks() -> [TissueWeek] { tissueWeeks(weeksAgo: 0) }
-
-    /// The day load weeks end on: today, or a later day a session was already logged on.
-    private var loadToday: Day {
-        // After a flight west the clock can read a day earlier than a session
-        // already logged; that session still counts as this week.
-        var today = Day(now(), in: zone)
-        if let latest = allSets.map(\.workoutDay).max(), latest > today { today = latest }
-        return today
-    }
-
-    /// The 35 days of tissue load up to the end of a week (0 is the week ending
-    /// today, 1 the week before), with the sets read to work them out.
-    private func loadWindow(weeksAgo: Int) -> (end: Day, sets: [LedgerSet], days: [TissueDay]) {
-        _ = tick
-        let end = loadToday.adding(-7 * max(0, weeksAgo))
-        // 35 days are shown; the 28 before them are only needed as reference loads.
-        let from = end.adding(-35 - ledger.settings.referenceWindowDays)
-        let sets = (ledgerHistory().map(\.set) + walkingHistory() + activityHistory()).filter { $0.day >= from && $0.day <= end }
-        let days = ledger.tissueDays(sets, through: end).filter { end.days(since: $0.day) < 35 && $0.day <= end }
-        return (end, sets, days)
-    }
-
-    /// Daily tissue load, walking included, for the `days` days ending today.
-    func tissueDays(last days: Int) -> (end: Day, days: [TissueDay]) {
-        _ = tick
-        let end = loadToday
-        let from = end.adding(-days - ledger.settings.referenceWindowDays)
-        let sets = (ledgerHistory().map(\.set) + walkingHistory() + activityHistory()).filter { $0.day >= from && $0.day <= end }
-        return (end, ledger.tissueDays(sets, through: end).filter { end.days(since: $0.day) < days && $0.day <= end })
-    }
-
-    /// Daily tissue load, walking and activities included, over a long stretch.
-    func fullTissueDays(from: Day, through end: Day) -> [TissueDay] {
-        let sets = (ledgerHistory().map(\.set) + walkingHistory() + activityHistory()).filter { $0.day >= from && $0.day <= end }
-        return ledger.tissueDays(sets, through: end).filter { $0.day <= end }
-    }
-
-    func cachedWeekLimits() -> [String: (low: Double, high: Double)] {
-        let day = Day(now(), in: zone)
-        if let held = weekLimitCache, held.revision == revision, held.day == day { return held.limits }
-        let limits = ownWeekLimits()
-        weekLimitCache = (revision, day, limits)
-        return limits
-    }
-
-    /// The first day anything was logged or counted: a set, or steps.
-    var firstRecordedDay: Day? {
-        [firstTrainingDay, firstStepDay].compactMap { $0 }.min()
-    }
-
-    /// The first day with a set or a recorded activity.
-    private var firstTrainingDay: Day? {
-        [allSets.map(\.workoutDay).min(), workouts.filter { $0.activity != nil }.map(\.startDay).min()].compactMap { $0 }.min()
-    }
-
-    var firstStepReading: Day? { firstStepDay }
-
-    private var firstStepDay: Day? {
-        dailyMetrics(MetricName.steps).filter { $0.value > 0 }.map(\.day).min()
-    }
-
-    /// How many of the 28 days before a week (ending `end`) have a record
-    /// behind them, for training and for steps apart: the two often start
-    /// months apart.
-    func priorDays(before end: Day) -> (training: Int, walking: Int) {
-        func days(_ first: Day?) -> Int { first.map { min(28, max(0, end.adding(-7).days(since: $0) + 1)) } ?? 0 }
-        return (days(firstTrainingDay), days(firstStepDay))
-    }
-
-    /// The usual week of each tissue and side in a window: the load of the 28
-    /// days before its last 7 as a weekly rate. Training is spread over the
-    /// days there is a training record for, so three weeks of history are not
-    /// read as four with one of them empty. Walking is spread over all 28: the
-    /// ledger fills the days before the first step reading at the median, so
-    /// they are always there. A part with under a week of record behind it is
-    /// unknown, and so is the usual week of a tissue that part loads.
-    private func usualWeeks(_ window: (end: Day, sets: [LedgerSet], days: [TissueDay])) -> (week: [String: Double], usual: [String: Double?]) {
-        var week: [String: Double] = [:], prior: [String: Double] = [:], walkWeek: [String: Double] = [:], walkPrior: [String: Double] = [:]
-        for d in window.days where d.dose > 0 {
-            let key = d.tissue + "|" + d.side.rawValue
-            if window.end.days(since: d.day) < 7 { week[key, default: 0] += d.dose } else { prior[key, default: 0] += d.dose }
-        }
-        let walking = window.sets.filter { $0.pattern == Ledger.walkingPattern }
-        for d in ledger.tissueDays(walking, through: window.end) where d.dose > 0 && d.day <= window.end && window.end.days(since: d.day) < 35 {
-            let key = d.tissue + "|" + d.side.rawValue
-            if window.end.days(since: d.day) < 7 { walkWeek[key, default: 0] += d.dose } else { walkPrior[key, default: 0] += d.dose }
-        }
-        let days = priorDays(before: window.end)
-        var usual: [String: Double?] = [:]
-        for key in Set(week.keys).union(prior.keys) {
-            let trainedWeek = max(0, (week[key] ?? 0) - (walkWeek[key] ?? 0)), trainedPrior = max(0, (prior[key] ?? 0) - (walkPrior[key] ?? 0))
-            var sum: Double? = 0
-            if trainedWeek > 1e-9 || trainedPrior > 1e-9 {
-                sum = days.training >= 7 ? trainedPrior * 7 / Double(days.training) : nil
-            }
-            if (walkWeek[key] ?? 0) > 0 || (walkPrior[key] ?? 0) > 0 {
-                sum = days.walking >= 7 ? sum.map { $0 + (walkPrior[key] ?? 0) / 4 } : nil
-            }
-            usual[key] = sum
-        }
-        return (week, usual)
-    }
-
-    /// Each loaded tissue and side for the week ending `weeksAgo` weeks before
-    /// today, against its own four weeks before that.
-    public func tissueWeeks(weeksAgo: Int) -> [TissueWeek] {
-        let loads = usualWeeks(loadWindow(weeksAgo: weeksAgo))
-        return loads.usual.compactMap { key, usual -> TissueWeek? in
-            let parts = key.split(separator: "|", maxSplits: 1).map(String.init)
-            guard parts.count == 2, let tissue = library.tissue(parts[0]), let side = Side(rawValue: parts[1]) else { return nil }
-            return TissueWeek(tissue: tissue, side: side, week: loads.week[key] ?? 0, usualWeek: usual)
-        }.sorted { ($0.tissue.region, $0.tissue.name, $0.side.rawValue) < ($1.tissue.region, $1.tissue.name, $1.side.rawValue) }
-    }
-
-    /// One tissue and side in detail for the week ending `weeksAgo` weeks back:
-    /// its dose in each of the five weeks up to then (oldest first) and the
-    /// exercises that made up the last of them, largest first.
-    public func tissueDetail(_ tissue: String, side: Side, weeksAgo: Int = 0) -> TissueDetail {
-        let window = loadWindow(weeksAgo: weeksAgo)
-        var weekly = [Double](repeating: 0, count: 5)
-        for d in window.days where d.tissue == tissue && d.side == side {
-            let back = window.end.days(since: d.day) / 7
-            if (0..<5).contains(back) { weekly[4 - back] += d.dose }
-        }
-        var byExercise: [String: Double] = [:]
-        for record in ledger.setDoses(window.sets)
-        where window.end.days(since: record.set.day) < 7 && record.set.side.bodySides.contains(side) {
-            for link in library.pattern(record.set.pattern)?.links ?? [] where link.tissue == tissue {
-                byExercise[record.set.exercise, default: 0] += link.share * record.dose
-            }
-        }
-        let contributions = byExercise.filter { $0.value > 0 }
-            .map { TissueDetail.Contribution(exercise: $0.key, dose: $0.value) }
-            .sorted { ($0.dose, $1.exercise) > ($1.dose, $0.exercise) }
-        let usual = usualWeeks(window).usual[tissue + "|" + side.rawValue]
-        return TissueDetail(tissue: tissue, side: side, weekEnding: window.end, weekly: weekly, contributions: contributions,
-                            usualWeek: usual ?? (weekly.contains { $0 > 0 } ? nil : 0))
-    }
-
-    /// The sides of each tissue with an active injury.
-    public var injuredTissueSides: [String: Set<Side>] {
-        var out: [String: Set<Side>] = [:]
-        for injury in injuries where injury.isActive {
-            for tissue in injury.tissues { out[tissue, default: []].formUnion(injury.side.bodySides) }
-        }
-        return out
-    }
-
-    // MARK: Health and export
-
-    /// Reads the last `days` days from a health source. Returns how many values
-    /// were stored, or nil if access was unavailable or the read failed.
-    @MainActor
-    @discardableResult
-    public func importHealth(from source: HealthSource, days: Int = 60) async -> Int? {
-        let today = Day(now(), in: zone)
-        lastError = nil
-        do {
-            guard try await source.requestAccess() else { return nil }
-            let metrics = try await source.dailyMetrics(from: today.adding(-days), through: today)
-            try store.save(metrics, at: now())
-            history = nil; massSeries = nil
-            revision += 1
-            return metrics.filter { $0.value.isFinite }.count
-        } catch {
-            lastError = String(describing: error)
-            return nil
-        }
-    }
-
-    public func dailyMetrics(_ metric: String) -> [DailyMetric] { (try? store.dailyMetrics(metric)) ?? [] }
-
-    /// Stores daily values worked out on the phone (such as the heart-rate
-    /// weighting of steps). A value for the same day, metric and source is replaced.
-    public func saveDailyMetrics(_ metrics: [DailyMetric]) {
-        let usable = metrics.filter { $0.value.isFinite }
-        guard !usable.isEmpty else { return }
-        attempt { try store.save(usable, at: now()) }
-        history = nil; massSeries = nil
-        revision += 1
-    }
-
-    // MARK: Body weight
-
-    /// Body weight by day, oldest first: one value a day, the one typed in if
-    /// there is one, else the mean of what devices reported.
-    public var bodyweightHistory: [(day: Day, kg: Double)] {
-        if let massSeries { return massSeries }
-        var typed: [Day: Double] = [:], measured: [Day: [Double]] = [:]
-        for m in dailyMetrics(MetricName.bodyMass) where m.value > 0 && m.value.isFinite {
-            if m.source == MetricName.manualSource { typed[m.day] = m.value } else { measured[m.day, default: []].append(m.value) }
-        }
-        var byDay = measured.mapValues { $0.reduce(0, +) / Double($0.count) }
-        for (day, kg) in typed { byDay[day] = kg }
-        let series = byDay.sorted { $0.key < $1.key }.map { (day: $0.key, kg: $0.value) }
-        massSeries = series
-        return series
-    }
-
-    /// Body weight on a day: the latest reading on or before it; before the
-    /// first reading, that first one; with no readings, the weight in the
-    /// profile. So a weight entered today does not rewrite what a push-up
-    /// weighed last spring once there are readings from then.
-    public func bodyweightKg(on day: Day) -> Double? {
-        let series = bodyweightHistory
-        guard let first = series.first else { return profile.bodyweightKg }
-        var low = 0, high = series.count - 1, found = first.kg
-        while low <= high {
-            let mid = (low + high) / 2
-            if series[mid].day <= day { found = series[mid].kg; low = mid + 1 } else { high = mid - 1 }
-        }
-        return found
-    }
-
-    /// The profile as it was on a day: its body weight is that day's.
-    func profile(on day: Day) -> Profile {
-        var dated = profile
-        dated.bodyweightKg = bodyweightKg(on: day)
-        return dated
-    }
-
-    /// Records body weight for a day (today if none is given). The latest
-    /// reading is also the profile's weight, which other devices and the Mac read.
-    public func logBodyweight(_ kg: Double, on day: Day? = nil) {
-        guard kg.isFinite, kg > 0, kg < 500 else {
-            lastError = "That body weight is not a usable number."
-            return
-        }
-        let day = day ?? Day(now(), in: zone)
-        attempt { try store.save([DailyMetric(day: day, metric: MetricName.bodyMass, value: kg, source: MetricName.manualSource)], at: now()) }
-        massSeries = nil; history = nil
-        if let latest = bodyweightHistory.last, latest.day <= day || profile.bodyweightKg == nil {
-            profile.bodyweightKg = latest.kg
-        }
-        revision += 1
-    }
-
-    public func exportJSON() -> Data? { try? store.snapshotJSON(at: now()) }
-
-    public func merge(_ data: Data) -> Int {
-        var changed = 0
-        attempt { changed = try store.merge(try Store.decodeSnapshot(data)) }
-        profile = store.profile
-        reload()
-        reapplyImportedSides()
-        return changed
-    }
-
-    // MARK: Records prepared away from the phone
-
-    /// The records in a file that would add to or change what is held here.
-    /// Nothing is stored. Throws if the file cannot be read as Rehabit records.
-    public func incoming(_ data: Data) throws -> IncomingRecords {
-        let file = try Store.decodeSnapshot(data)
-        return IncomingRecords(injuries: try store.arriving(file.injuries, reviving: false),
-                               workouts: try store.arriving(file.workouts, reviving: false),
-                               sets: try store.arriving(file.sets, reviving: false).count,
-                               painChecks: try store.arriving(file.painChecks, reviving: false).count,
-                               routines: try store.arriving(file.routines, reviving: false),
-                               unreadable: file.unreadable.count)
-    }
-
-    /// Stores the records `incoming` listed. Such a file can add records and
-    /// change them, and nothing else: its deletions, profile and daily values
-    /// are ignored, so a file made elsewhere cannot remove anything or alter
-    /// settings. Returns how many records changed; a failure is in `lastError`.
-    @discardableResult
-    public func takeIn(_ data: Data) -> Int {
-        var changed = 0
-        attempt {
-            let file = try Store.decodeSnapshot(data)
-            changed = try store.merge(Snapshot(
-                schemaVersion: file.schemaVersion, exportedAt: file.exportedAt, profile: profile,
-                workouts: try store.arriving(file.workouts, reviving: false),
-                sets: try store.arriving(file.sets, reviving: false),
-                injuries: try store.arriving(file.injuries, reviving: false),
-                painChecks: try store.arriving(file.painChecks, reviving: false),
-                routines: try store.arriving(file.routines, reviving: false),
-                dailyMetrics: [], tombstones: []))
-        }
-        reload()
-        reapplyImportedSides()
-        return changed
-    }
 }
 
 /// A workout deleted on this phone and still held, so it can be restored.
@@ -923,19 +504,4 @@ public struct DeletedWorkout: Identifiable, Equatable, Sendable {
     public let sets: Int
     public let deletedAt: Date
     public var id: String { workout.id }
-}
-
-/// Records prepared away from the phone (by Claude on the Mac, for one) and
-/// left for the app to take in: only those that would add to or change the
-/// store, so a file already taken in lists nothing.
-public struct IncomingRecords: Equatable, Sendable {
-    public var injuries: [Injury] = []
-    public var workouts: [Workout] = []
-    public var sets = 0
-    public var painChecks = 0
-    public var routines: [Routine] = []
-    /// Records in the file this version of the app could not read. They are left out.
-    public var unreadable = 0
-    public var isEmpty: Bool { injuries.isEmpty && workouts.isEmpty && sets == 0 && painChecks == 0 && routines.isEmpty }
-    public var count: Int { injuries.count + workouts.count + sets + painChecks + routines.count }
 }

@@ -257,7 +257,7 @@ extension AppModel {
     /// newest first, against the injury's limits. Empty with no limits set.
     public func ruleChecks(for injury: Injury, days: Int = 28) -> [RuleCheck] {
         guard let rule = injury.plan?.rule, !rule.isEmpty else { return [] }
-        let today = Day(clock, in: localZone), first = today.adding(-max(1, days) + 1)
+        let today = Day(now(), in: zone), first = today.adding(-max(1, days) + 1)
         var out: [RuleCheck] = []
         // Newest first by when they began: two sessions of one day are in the order they were done.
         let recent = workouts.filter { $0.startDay >= max(first, injury.earliestOnset) && $0.startDay <= today }
@@ -416,7 +416,7 @@ extension AppModel {
     public func setMilestone(_ id: String, done: Bool, for injury: Injury, on day: Day? = nil) {
         guard var current = injuries.first(where: { $0.id == injury.id }), var plan = current.plan,
               let at = plan.milestones.firstIndex(where: { $0.id == id }) else { return }
-        let today = Day(clock, in: localZone)
+        let today = Day(now(), in: zone)
         let chosen = day.map { min($0, today) }
         let day: Day? = done ? (chosen ?? today) : nil
         // Ticking again with no day given keeps the first day; a day given moves it.

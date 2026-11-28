@@ -252,15 +252,15 @@ extension AppModel {
     /// Returns nil if the read failed; the reason is in `lastError`.
     @MainActor
     public func importGarminWorkouts(from client: GarminClient, days: Int = 90) async -> ImportSummary? {
-        let today = Day(importNow, in: importZone)
+        let today = Day(now(), in: zone)
         do {
             let found = try await client.workouts(from: today.adding(-days), through: today,
-                                                  zone: importZone, unit: profile.unit)
+                                                  zone: zone, unit: profile.unit)
             // The watch does not record which side a set was done on, and a
             // one-sided injury says nothing about it: the watch may hold either side.
             return importWorkouts(found, source: GarminSource.sourceName, inferSide: false)
         } catch {
-            noteError(String(describing: error))
+            lastError = String(describing: error)
             return nil
         }
     }

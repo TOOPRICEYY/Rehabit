@@ -13,7 +13,7 @@ public struct ImportedWorkout: Equatable, Sendable {
     /// A session that was not strength training, with its totals and no sets.
     public var activity: ActivitySummary?
     /// The date it was done on where it was done, when the source says. Nil:
-    /// the date of `start` on this phone's clock.
+    /// the date of `start` on this phone's now().
     public var day: Day?
 
     public init(sourceID: String, title: String, start: Date, end: Date?, notes: String = "",
@@ -288,13 +288,13 @@ extension AppModel {
                 if side != set.side || inferred != set.sideInferred {
                     set.side = side
                     set.sideInferred = inferred
-                    set.updatedAt = importNow
+                    set.updatedAt = now()
                     changed.append(set)
                 }
             }
         }
         guard !changed.isEmpty else { return 0 }
-        attempt { try storeSets(changed) }
+        attempt { try store.saveAll(changed) }
         reload()
         return changed.count
     }
@@ -326,7 +326,7 @@ extension AppModel {
                 let id = AppModel.importID(source: source, sourceID: item.sourceID)
                 // A workout with no end would be taken for the one in progress.
                 var workout = Workout(id: id, title: item.title, start: item.start, end: item.end ?? item.start,
-                                      zone: importZone, notes: item.notes)
+                                      zone: zone, notes: item.notes)
                 if let end = workout.end, end < workout.start { workout.end = workout.start }
                 if let day = item.day { workout.startDay = day }
                 workout.activity = item.activity
@@ -351,7 +351,7 @@ extension AppModel {
                         convention: convention, repsInReserve: s.repsInReserve, pain: s.pain,
                         isWarmup: s.isWarmup, notes: s.notes, updatedAt: workout.start))
                 }
-                if try storeImported(workout, sets: sets) {
+                if try store.addIfNew(workout, sets: sets) {
                     if item.activity != nil { summary.activitiesAdded += 1 } else { summary.workoutsAdded += 1 }
                     summary.setsAdded += sets.count; summary.sidesInferred += inferred
                 } else if let fresh = item.activity, let changed = refreshed(id: id, title: item.title, activity: fresh) {

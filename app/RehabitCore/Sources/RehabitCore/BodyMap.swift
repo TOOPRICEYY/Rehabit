@@ -169,7 +169,7 @@ extension AppModel {
     /// tissue would say nothing. The same test `tissueWeeks` applies.
     public var hasUsualWeek: Bool {
         _ = tick
-        let days = priorDays(before: Day(clock, in: localZone))
+        let days = priorDays(before: Day(now(), in: zone))
         return days.training >= 7 || days.walking >= 7
     }
 
