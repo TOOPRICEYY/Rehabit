@@ -13,11 +13,8 @@ struct ExercisePickerView: View {
     @State private var holdsOnly = false
 
     private var matches: [CatalogueExercise] {
-        let words = search.lowercased().split(separator: " ")
-        let mine = model.customExercises.filter { entry in
-            words.allSatisfy { entry.name.lowercased().contains($0) }
-        }
-        let all = mine + model.library.search(search)
+        // Custom and catalogue together; gym short forms; whole words first, then the most logged.
+        let all = model.exerciseSearch(search)
         return holdsOnly ? all.filter { $0.kind == .hold } : all
     }
 
