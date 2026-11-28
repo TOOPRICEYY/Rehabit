@@ -12,7 +12,7 @@ import re
 import sqlite3
 from typing import Any
 
-from . import db, replay as replay_mod
+from . import db, digest, replay as replay_mod
 
 MAX_ROWS = 500
 _SELECT_ONLY = re.compile(r"^\s*(select|with)\b", re.I)
@@ -27,8 +27,16 @@ class Tools:
     def _con(self):
         return db.connect(self.db_path, read_only=True)
 
+    def _recent_flags(self, con, last: str | None) -> dict[str, Any]:
+        if not last:
+            return {"days": 14, "rows_per_rule": {}, "statements": []}
+        start = con.execute("SELECT date(?, '-13 day')", (last,)).fetchone()[0]
+        return {"days": 14, "rows_per_rule": digest.counts(con, start, last),
+                "statements": digest.statements(con, start, last)}
+
     def get_overview(self) -> dict[str, Any]:
-        """Record span, known injuries, and the flags raised in the last 14 days of the record."""
+        """Record span, known injuries, and what the load rules said in the last 14 days of the
+        record: one statement for each rule and day, naming the tissues it covers."""
         con = self._con()
         span = con.execute("SELECT MIN(day), MAX(day), COUNT(*) FROM session").fetchone()
         last = span[1]
@@ -38,9 +46,7 @@ class Tools:
                                     " MAX(day) AS last_day FROM session GROUP BY source"),
             "injuries": db.rows(con, "SELECT id, label, side, onset, onset_precision, stage,"
                                      " tissues FROM injury ORDER BY onset"),
-            "recent_flags": db.rows(
-                con, "SELECT day, kind, scope_type, scope, side, value, detail FROM flag"
-                     " WHERE day >= date(?, '-14 day') ORDER BY day DESC LIMIT 100", (last,)),
+            "recent_flags": self._recent_flags(con, last),
             "unmapped_exercise_rows": con.execute(
                 "SELECT COUNT(*) FROM set_entry WHERE exercise_id IS NULL").fetchone()[0],
         }
@@ -100,8 +106,13 @@ class Tools:
                        (tissue_id, side, start_day, end_day))
 
     def get_flags(self, start_day: str, end_day: str, kind: str | None = None,
-                  scope: str | None = None) -> list[dict]:
-        """Load flags in a day range, optionally one kind or one tissue, exercise or activity."""
+                  scope: str | None = None, grouped: bool = True) -> list[dict]:
+        """Load flags in a day range, optionally one kind or one tissue, exercise or activity.
+
+        By default one statement for each rule and day, naming the tissues it covers and how many
+        rows it stands for. grouped=false gives the rows themselves, one for each tissue and side."""
+        if grouped:
+            return digest.statements(self._con(), start_day, end_day, kind, scope)[:MAX_ROWS]
         sql = ("SELECT day, kind, scope_type, scope, exercise_id, side, value, threshold, detail"
                " FROM flag WHERE day BETWEEN ? AND ?")
         params: list[Any] = [start_day, end_day]
