@@ -158,11 +158,20 @@ extension AppModel {
     }
 
     /// Sets of the workout in progress not marked done, when some are. With
-    /// nothing marked done the person is not using the marks, and none count as unfinished.
+    /// nothing marked done the person is not using the marks, and only rows
+    /// laid out and never touched count as unfinished.
     /// A warm-up the person typed and did not tick is not one of them: only a
     /// warm-up laid out from a routine and left untouched is.
     public var unfinishedSets: [WorkoutSet] {
-        activeSets.filter { !$0.isDone && ($0.planned == true || (usesDoneMarks && !$0.isWarmup)) }
+        activeSets.filter { isPending($0) && ($0.planned == true || !$0.isWarmup) }
+    }
+
+    /// A row of the workout in progress that is not yet work done: laid out
+    /// from a routine or a repeat and not touched since, or left unmarked by
+    /// someone who is marking their sets. A row typed into by someone who
+    /// marks nothing is work done: they are not asked about it at the end.
+    func isPending(_ set: WorkoutSet) -> Bool {
+        !set.isDone && (set.planned == true || activeSets.contains { $0.isDone })
     }
 
     /// True when sets of the workout in progress count only once marked done:

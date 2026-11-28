@@ -267,7 +267,11 @@ extension AppModel {
             else { continue }
             var words: [String] = []
             var duringOutcome: RuleOutcome?
-            if let limit = rule.duringMax {
+            if rule.duringMax != nil, sets(of: workout).isEmpty {
+                // A game or a run has no sets to feel pain on: the limit is not one it
+                // could keep or pass, and it is not counted as unknown against it.
+                words.append("No sets in this session, so the limit on pain during sets does not apply.")
+            } else if let limit = rule.duringMax {
                 if let during = settling.during {
                     duringOutcome = during > limit + 1e-9 ? .over : .within
                     words.append(duringOutcome == .over

@@ -138,10 +138,11 @@ final class RoundFiveCoreAttackTests: XCTestCase {
         try doRoutine("Push", daysAgo: 5)
         XCTAssertEqual(m.workouts.count, 2)
         XCTAssertEqual(m.today().suggestion?.routine.name, "Legs")
-        // Started, nothing ticked, finished: the app logs nothing.
+        // Started, nothing ticked, finished with the rows left out: the app logs nothing.
         XCTAssertTrue(m.startWorkout(from: try XCTUnwrap(m.routines.first { $0.name == "Legs" })))
         clock.addTimeInterval(600)
-        m.finishWorkout()
+        XCTAssertEqual(m.unfinishedSets.count, m.activeSets.count)          // every row is asked about
+        m.finishWorkout(removingUnfinished: true)
         XCTAssertEqual(m.workouts.count, 2, "precondition: nothing was saved")
         let suggestion = m.today().suggestion
         XCTAssertEqual(suggestion?.routine.name, "Legs",

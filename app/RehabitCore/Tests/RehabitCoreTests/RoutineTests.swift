@@ -63,7 +63,7 @@ final class RoutineTests: XCTestCase {
         XCTAssertEqual(extRounds.map { $0.right?.reps }, [12, 10])
         XCTAssertTrue(again.activeSets.allSatisfy { !$0.isDone && $0.pain == nil })
         XCTAssertEqual(again.superset(of: ext.name), [bench.name, ext.name])
-        XCTAssertNil(again.routines.first?.lastUsed)                                // laid out is not yet done
+        XCTAssertEqual(again.routines.first?.lastUsed, again.workouts.first?.end)   // the session it was made from; laid out is not yet done
         XCTAssertFalse(again.startWorkout(from: routine))                           // one workout at a time
         XCTAssertNil(again.lastError)
     }

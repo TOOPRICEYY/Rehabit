@@ -142,14 +142,26 @@ final class TodayTests: XCTestCase {
         XCTAssertEqual(listed.first?.isInjured, true); XCTAssertNil(listed.first?.reading)
     }
 
-    /// With under thirty earlier weeks to go by, nothing is called unusual.
+    /// With under thirty earlier weeks to go by there is no range of its own:
+    /// only a week of twice the usual is said, and as that, with no limit given.
     @MainActor
-    func testAShortRecordSaysNothingAboutAnUnusualWeek() async throws {
-        let m = try model()
-        let today = Day(clock, in: zone)
-        m.saveDailyMetrics((0..<60).map { DailyMetric(day: today.adding(-$0), metric: MetricName.steps, value: $0 < 7 ? 16_000 : 8000, source: "phone") })
-        XCTAssertTrue(m.notableTissueWeeks().isEmpty)
-        XCTAssertEqual(try XCTUnwrap(m.tissueWeeks().first { $0.tissue.id == "calf" }?.ratio), 2, accuracy: 0.01)
+    func testAShortRecordSaysOnlyAWeekOfTwiceTheUsual() async throws {
+        func walked(lastWeek: Double) throws -> AppModel {
+            let m = try model()
+            let today = Day(clock, in: zone)
+            m.saveDailyMetrics((0..<60).map { DailyMetric(day: today.adding(-$0), metric: MetricName.steps, value: $0 < 7 ? lastWeek : 8000, source: "phone") })
+            return m
+        }
+        let half = try walked(lastWeek: 12_000)                              // one and a half times: nothing is said
+        XCTAssertTrue(half.ownWeekLimits().isEmpty)
+        XCTAssertTrue(half.notableTissueWeeks().isEmpty)
+        let double = try walked(lastWeek: 16_000)
+        let calf = try XCTUnwrap(double.notableTissueWeeks().first { $0.week.tissue.id == "calf" && $0.week.side == .left })
+        XCTAssertEqual(try XCTUnwrap(calf.week.ratio), 2, accuracy: 0.01)
+        XCTAssertEqual(calf.reading, .above); XCTAssertNil(calf.ownLimit)
+        let line = try XCTUnwrap(double.today().tissueLines.first { $0.notes.contains { $0.week.tissue.id == "calf" } })
+        XCTAssertTrue(line.sentence.contains("too few weeks yet"), line.sentence)
+        XCTAssertFalse(line.sentence.contains("own usual range"), line.sentence)
     }
 
     // MARK: The plan's session

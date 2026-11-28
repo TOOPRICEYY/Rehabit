@@ -50,7 +50,22 @@ extension AppModel {
                                group: groups.firstIndex { $0.contains(block.exercise) },
                                tempo: block.sets.first { !$0.isWarmup && $0.tempo != nil }?.tempo)
         }
-        return Routine(name: name ?? workout.title, items: items, updatedAt: now())
+        // Made from a session done: that session was the routine's last.
+        return Routine(name: name ?? workout.title, items: items, lastUsed: workout.end, updatedAt: now())
+    }
+
+    /// Whether a session is one of a routine: begun from it, or (begun any
+    /// other way) made of the routine's exercises in the routine's order. A
+    /// routine saved from a session, or a session repeated, is then counted.
+    func isSession(_ workout: Workout, of routine: Routine) -> Bool {
+        if let id = workout.routineID { return id == routine.id }
+        guard !routine.items.isEmpty else { return false }
+        var names: [String] = []
+        for set in sets(of: workout) {
+            let name = AppModel.normal(set.exercise)
+            if !names.contains(name) { names.append(name) }
+        }
+        return names == routine.items.map { AppModel.normal($0.exercise) }
     }
 
     /// Starts a workout from a routine: every exercise with its rounds laid

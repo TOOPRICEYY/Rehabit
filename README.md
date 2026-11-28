@@ -22,8 +22,12 @@ out). The other files extend it one subject at a time.
   for both sides of a round, supersets, plate loading, units for each exercise.
 - **Starting points.** Routines (with a prescribed count and tempo where a therapist set
   one), repeating a finished workout, loads prefilled from the same set last time. An
-  exercise done before is added with as many rounds as its last session had; rounds only
-  laid out and never touched are not kept. Search reads short forms ("ohp", "rdl", "db
+  exercise done before is added with as many rounds as its last session had. Rows laid
+  out and never touched are not load yet and are asked about at the end: someone who
+  marks sets done never keeps them, and someone who marks nothing keeps them or leaves
+  them out as they say (rows they typed into are not asked about). A session with a
+  routine's exercises in its order counts as a session of that routine however it was
+  begun. Search reads short forms ("ohp", "rdl", "db
   bench"), ranks a whole word above letters inside one, and among equal matches puts
   the exercise logged most first. A session never named is named for what was done.
 - **Injuries.** An injury names tissues and a side. Sessions that load it are followed by
@@ -45,7 +49,10 @@ out). The other files extend it one subject at a time.
   milestone as numbers), and tissue weeks worth a line. A tissue's week is called above
   or below usual only against its own weeks: beyond 19 in 20 of the weekly ratios of its
   last year, and at least a fifth from usual, once it has thirty such weeks. A fixed band
-  around 1 fired in most ordinary fortnights. An injured tissue is always listed.
+  around 1 fired in most ordinary fortnights. Before thirty weeks, only a week of twice
+  the usual is said, and as that, with no range claimed. An injured tissue is always
+  listed. A game or a run has no sets, so a plan's limit on pain during sets is not
+  held against it; its time to settle still is.
   A usual week that cannot be worked out yet is unknown, never shown as zero.
 - **Data.** SQLite storage, a JSON snapshot two devices can merge (the newer change wins,
   deletions included), Hevy and Garmin import, a spreadsheet export, deleted workouts kept

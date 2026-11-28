@@ -89,7 +89,7 @@ enum DemoData {
             }
             for _ in 0..<3 { fill(model.addExercise(bench, mode: .together)[0], 30, 10) }
             if day % 2 == 0 { for _ in 0..<3 { fill(model.addExercise(rdl, mode: .together)[0], 95, 8) } }
-            model.finishWorkout()
+            model.finishWorkout(removingUnfinished: true)
         }
         // A workout brought in from Hevy, with no sides logged.
         clock.offset = -3 * 86_400
@@ -106,7 +106,7 @@ enum DemoData {
         for _ in 0..<5 { fill(model.addExercise(squat, mode: .together)[0], 40, 10) }
         for _ in 0..<3 { fill(model.addExercise(entry("Single-Leg Calf Raise (Dumbbell)"), mode: .perSide)[0], 20, 15) }
         fill(model.addExercise(bench, mode: .together)[0], 30, 8)
-        model.finishWorkout()
+        model.finishWorkout(removingUnfinished: true)
         if args.contains("-demo-activity") {
             // With -demo-activity: a run from the watch four days ago, with no sets.
             let run = Date().addingTimeInterval(-4 * 86_400 - 2 * 3600)
@@ -132,7 +132,7 @@ enum DemoData {
             model.startWorkout(title: "Leg day")
             for _ in 0..<3 { fill(model.addExercise(legExt, mode: .leftOnly)[0], 15, 10) }
             for _ in 0..<2 { fill(model.addExercise(squat, mode: .together)[0], 35, 10) }
-            model.finishWorkout()
+            model.finishWorkout(removingUnfinished: true)
             let watchStart = Date().addingTimeInterval(clock.offset - 5 * 60)
             model.importWorkouts([ImportedWorkout(sourceID: "demo-watch", title: "Strength", start: watchStart,
                                                   end: watchStart.addingTimeInterval(40 * 60), sets: [
@@ -154,7 +154,7 @@ enum DemoData {
             fill(pair[0], 15, 10, pain: 2); fill(pair[1], 25, 10)
         }
         for _ in 0..<3 { fill(model.addExercise(squat, mode: .together)[0], 35, 10) }
-        model.finishWorkout()
+        model.finishWorkout(removingUnfinished: true)
         // A routine to start from, made from that session.
         if let last = model.workouts.first { model.save(model.routine(from: last, name: "Lower B")) }
 
