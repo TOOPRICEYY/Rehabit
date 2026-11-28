@@ -1,6 +1,7 @@
 import XCTest
 
-/// The Load tab's body map with the demo data; keeps a screenshot of each state.
+/// The Body tab with the demo data: the figures, the ranked tissues and the
+/// tissue sheet. Keeps a screenshot of each state.
 final class HeatmapTests: XCTestCase {
     override func setUp() {
         continueAfterFailure = true
@@ -12,10 +13,18 @@ final class HeatmapTests: XCTestCase {
         app.launchArguments = extra
         app.launch()
         app.tabBars.buttons["Body"].tap()
-        let body = app.segmentedControls.buttons["Body"]
-        if body.waitForExistence(timeout: 5) { body.tap() }
+        XCTAssertTrue(app.buttons["reading-menu"].waitForExistence(timeout: 5))
         sleep(1)
         return app
+    }
+
+    /// Chooses what the colour shows from the toolbar menu.
+    private func choose(_ app: XCUIApplication, _ reading: String) {
+        app.buttons["reading-menu"].tap()
+        let item = app.buttons[reading].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 3))
+        item.tap()
+        XCTAssertEqual(app.buttons["reading-menu"].value as? String, reading)
     }
 
     private func shot(_ name: String) {
@@ -27,23 +36,28 @@ final class HeatmapTests: XCTestCase {
 
     private func walk(_ tag: String) {
         let app = open()
-        app.segmentedControls.buttons["Versus usual"].tap()
+        choose(app, "Versus usual")
         shot("\(tag)-01-versus-usual")
         app.swipeUp()
         sleep(1)
-        shot("\(tag)-02-legend")
-        app.swipeDown()
-        app.segmentedControls.buttons["This week"].tap()
-        sleep(1)
-        shot("\(tag)-03-this-week")
-        app.segmentedControls.buttons["Versus usual"].tap()
-        let quad = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Left quadriceps'")).firstMatch
-        if quad.waitForExistence(timeout: 3) { quad.tap() }
-        sleep(1)
-        shot("\(tag)-04-detail-left-quads")
+        shot("\(tag)-02-ranked")
         app.swipeUp()
         sleep(1)
-        shot("\(tag)-05-detail-large")
+        shot("\(tag)-03-recovery")
+        app.swipeDown(); app.swipeDown()
+        choose(app, "This week")
+        sleep(1)
+        shot("\(tag)-04-this-week")
+        choose(app, "Versus usual")
+        let quad = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Left quadriceps'")).firstMatch
+        if quad.waitForExistence(timeout: 3) { quad.tap() }
+        XCTAssertTrue(app.otherElements["week-chart"].firstMatch.waitForExistence(timeout: 3)
+                      || app.descendants(matching: .any)["week-chart"].firstMatch.exists)
+        sleep(1)
+        shot("\(tag)-05-detail-left-quads")
+        app.swipeUp()
+        sleep(1)
+        shot("\(tag)-06-detail-large")
     }
 
     func testLight() {
@@ -57,6 +71,31 @@ final class HeatmapTests: XCTestCase {
         XCUIDevice.shared.appearance = .light
     }
 
+    /// The ranked list sits under the figures, injured first; a row opens the tissue sheet.
+    func testRankedListOpensDetail() {
+        XCUIDevice.shared.appearance = .light
+        let app = open()
+        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tissue-row-'"))
+        let first = rows.firstMatch
+        for _ in 0..<4 where !first.isHittable { app.swipeUp() }
+        XCTAssertTrue(first.waitForExistence(timeout: 5), "the ranked list is on the Body tab")
+        XCTAssertLessThanOrEqual(rows.count, 8, "the top eight only")
+        // The demo injury is the left quad strain, so the left quadriceps come first.
+        XCTAssertEqual(first.identifier, "tissue-row-quads|left")
+        XCTAssertTrue(first.label.hasPrefix("Left quadriceps"), first.label)
+        XCTAssertTrue(app.buttons["all-tissues"].exists)
+        shot("ranked-01")
+        first.tap()
+        XCTAssertTrue(app.navigationBars["Left quadriceps"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.descendants(matching: .any)["week-chart"].firstMatch.exists)
+        shot("ranked-02-detail")
+        app.buttons["Done"].tap()
+        app.buttons["all-tissues"].tap()
+        XCTAssertTrue(app.navigationBars["All tissues"].waitForExistence(timeout: 3))
+        XCTAssertGreaterThanOrEqual(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Left ' OR label BEGINSWITH 'Right '")).count, 8)
+        shot("ranked-03-all")
+    }
+
     func testStepBackAndLargestText() {
         XCUIDevice.shared.appearance = .light
         let app = open()
@@ -64,11 +103,27 @@ final class HeatmapTests: XCTestCase {
         sleep(1)
         shot("week-back")
         app.terminate()
-        let big = open(["-demo-workout", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
-        shot("xxxl-01")
-        big.swipeUp()
-        sleep(1)
-        shot("xxxl-02")
+        for (name, size) in [("ax3", "UICTContentSizeCategoryAccessibilityL"), ("ax5", "UICTContentSizeCategoryAccessibilityXXXL")] {
+            for dark in [false, true] {
+                XCUIDevice.shared.appearance = dark ? .dark : .light
+                let big = open(["-demo-workout", "-UIPreferredContentSizeCategoryName", size])
+                let tag = name + (dark ? "-dark" : "")
+                shot("\(tag)-01")
+                for i in 2...5 {
+                    big.swipeUp()
+                    sleep(1)
+                    shot("\(tag)-0\(i)")
+                }
+                let row = big.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tissue-row-'")).firstMatch
+                if row.exists && row.isHittable {
+                    row.tap()
+                    sleep(1)
+                    shot("\(tag)-06-detail")
+                }
+                big.terminate()
+            }
+        }
+        XCUIDevice.shared.appearance = .light
     }
 
     func testEmpty() {

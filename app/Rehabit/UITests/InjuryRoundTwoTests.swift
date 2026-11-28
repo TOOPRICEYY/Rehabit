@@ -129,14 +129,16 @@ final class InjuryRoundTwoTests: XCTestCase {
     func testBodyMapWithoutHistory() {
         let app = launch("-demo-empty")
         app.tabBars.buttons["Body"].tap()
-        let body = app.segmentedControls.buttons["Body"]
-        if body.waitForExistence(timeout: 5) { body.tap() }
         let line = app.staticTexts["Not enough history yet to compare with a usual week"]
         XCTAssertTrue(line.waitForExistence(timeout: 3))
-        XCTAssertTrue(app.segmentedControls.buttons["This week"].isSelected, "This week is shown first")
+        let menu = app.buttons["reading-menu"]
+        XCTAssertEqual(menu.value as? String, "This week", "This week is shown first")
         shot("20-body-no-history")
-        app.segmentedControls.buttons["Versus usual"].tap()
-        XCTAssertTrue(app.segmentedControls.buttons["Versus usual"].isSelected, "the person can still switch")
+        menu.tap()
+        let versus = app.buttons["Versus usual"].firstMatch
+        XCTAssertTrue(versus.waitForExistence(timeout: 3))
+        versus.tap()
+        XCTAssertEqual(menu.value as? String, "Versus usual", "the person can still switch")
         XCTAssertTrue(line.exists)
         sleep(1)
         shot("21-body-no-history-versus-usual")

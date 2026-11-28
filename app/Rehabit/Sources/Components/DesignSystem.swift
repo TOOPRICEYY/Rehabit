@@ -121,7 +121,7 @@ struct RatioBar: View {
 
 /// The ideas the app needs to explain, each in one place behind an (i).
 enum Explanation: String, Identifiable {
-    case effectiveReps, usualWeek, limits, activityLoad, sameAsLast, stepWeighting
+    case effectiveReps, usualWeek, limits, activityLoad, sameAsLast, stepWeighting, weightMoved, recoveryRange
     var id: String { rawValue }
 
     var title: String {
@@ -132,6 +132,8 @@ enum Explanation: String, Identifiable {
         case .activityLoad: "Load from activities"
         case .sameAsLast: "Same as last"
         case .stepWeighting: "Steps and heart rate"
+        case .weightMoved: "Weight moved"
+        case .recoveryRange: "Your usual range"
         }
     }
 
@@ -149,6 +151,10 @@ enum Explanation: String, Identifiable {
             "Copies a number you gave in the last three days. Skipping leaves a question unanswered; it is never read as zero."
         case .stepWeighting:
             "Steps taken at a higher heart rate count for more: (heart rate − resting) ÷ (your walking heart rate − resting), between 0.3 and 4. Time inside recorded workouts is left out."
+        case .weightMoved:
+            "Load × reps of the sets that load the injury, in your unit, the same on both sides. A 5-second hold counts as a rep; a load shared by both sides counts half for each."
+        case .recoveryRange:
+            "Each line is the last five weeks. The band is your usual range: the middle 80 percent of the 28 days before this week. A reading is marked when this week's average is outside it. It describes; it does not say whether to train."
         }
     }
 }
