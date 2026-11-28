@@ -100,10 +100,10 @@ final class InjuryRoundTwoTests: XCTestCase {
         quad.tap()
         sleep(1)
         let load = app.buttons["Load and symmetry"]
-        for _ in 0..<6 where !(load.exists && load.isHittable) { app.swipeUp() }
+        app.scrollClear(load)
         load.tap()
         let weight = app.buttons["Weight moved"]
-        for _ in 0..<4 where !weight.isHittable { app.swipeUp() }
+        app.scrollClear(weight)
         sleep(1)
         shot("10-chart-effective-reps")
         weight.tap()

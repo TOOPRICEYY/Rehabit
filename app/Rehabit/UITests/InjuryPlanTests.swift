@@ -24,9 +24,8 @@ final class InjuryPlanTests: XCTestCase {
     }
 
     private func reveal(_ element: XCUIElement, in app: XCUIApplication, up: Bool = true) {
-        for _ in 0..<8 where !(element.exists && element.isHittable) {
-            if up { app.swipeUp() } else { app.swipeDown() }
-        }
+        if up { app.scrollClear(element); return }
+        for _ in 0..<8 where !(element.exists && element.isHittable) { app.swipeDown() }
     }
 
     /// The pain chip on the sheet in front: the sheet behind has the same chips.

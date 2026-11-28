@@ -28,9 +28,7 @@ final class RehabPageTests: XCTestCase {
         app.descendants(matching: .any)[id]
     }
 
-    private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
-        for _ in 0..<8 where !(element.exists && element.isHittable) { app.swipeUp() }
-    }
+    private func reveal(_ element: XCUIElement, in app: XCUIApplication) { app.scrollClear(element) }
 
     func testAnswerDueCheckInOnRehab() {
         let app = launch()
@@ -85,7 +83,18 @@ final class RehabPageTests: XCTestCase {
         addPlan.tap()
         XCTAssertTrue(app.navigationBars["Plan"].waitForExistence(timeout: 3))
         app.buttons["Pain 3"].firstMatch.tap()
+        // The plan's rehab session: a routine and how often.
+        let session = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Rehab session'")).firstMatch
+        for _ in 0..<6 where !(session.exists && session.isHittable) { app.swipeUp() }
+        session.tap()
+        let lowerB = app.buttons["Lower B"].firstMatch
+        XCTAssertTrue(lowerB.waitForExistence(timeout: 3))
+        lowerB.tap()
+        XCTAssertTrue(app.staticTexts["Times a week"].waitForExistence(timeout: 3))
         app.navigationBars.buttons["Save"].tap()
+        let sessions = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Lower B ·'")).firstMatch
+        reveal(sessions, in: app)
+        XCTAssertTrue(sessions.exists, "the plan card shows the rehab session and how often it was done")
         let token = app.staticTexts["Pain ≤ 3 during"]
         reveal(token, in: app)
         XCTAssertTrue(token.exists, "the plan card shows its limit as a token")

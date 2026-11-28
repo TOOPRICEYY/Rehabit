@@ -1,29 +1,12 @@
 import RehabitCore
 import SwiftUI
 
-// Small stand-ins for what the core is getting in this redesign
-// (`ruleShort(for:)`, a `RuleSummary` with within/over/unknown counts,
-// `MilestoneProgress.current`/`.target`, a per-injury glance). Each is marked
-// TODO core: delete it and call the core's version when that lands.
-
-/// Sessions against the limits, counted by outcome.
-// TODO core: replace with the core's RuleSummary (within / over / unknown counts).
-struct RuleTally: Equatable {
-    var within = 0, over = 0, unknown = 0
-    var sessions: Int { within + over + unknown }
-}
+// Small helpers the core does not have yet. The limits' tokens, the rule
+// summary and milestone numbers now come from the core (`ruleShort(for:)`,
+// `RuleSummary`, `MilestoneProgress.current`/`.target`/`.fraction`); what is
+// left here is marked TODO core.
 
 enum CoreStandIn {
-    /// The limits as short tokens: "Pain ≤ 3 during", "Settled in 24 h".
-    // TODO core: replace with AppModel.ruleShort(for:) / PainRule.tokens.
-    static func ruleShort(for injury: Injury) -> [String] {
-        guard let rule = injury.plan?.rule, !rule.isEmpty else { return [] }
-        var out: [String] = []
-        if let limit = rule.duringMax { out.append("Pain ≤ \(Format.number(limit)) during") }
-        if let hours = rule.settleHours { out.append("Settled in \(Format.number(hours)) h") }
-        return out
-    }
-
     /// One session's outcome over both limits: over if either is over, not known
     /// if either is not known, within only when every limit set was kept.
     // TODO core: replace with RuleCheck.outcome.
@@ -32,19 +15,6 @@ enum CoreStandIn {
         if parts.contains(.over) { return .over }
         if parts.contains(.unknown) || parts.isEmpty { return .unknown }
         return .within
-    }
-
-    // TODO core: replace with AppModel.ruleSummary(for:) returning within/over/unknown.
-    static func tally(_ checks: [RuleCheck]) -> RuleTally {
-        var tally = RuleTally()
-        for check in checks {
-            switch outcome(check) {
-            case .within: tally.within += 1
-            case .over: tally.over += 1
-            case .unknown: tally.unknown += 1
-            }
-        }
-        return tally
     }
 
     /// One session against each limit, in a few words: "pain 2 ≤ 3", "settled 6 h", "settle ?".
@@ -70,28 +40,8 @@ enum CoreStandIn {
         return out
     }
 
-    /// Where an exercise milestone stands, as numbers for a progress bar: the
-    /// closest set's load against the target load (or its reps or seconds when
-    /// the milestone sets no load). Nil for a milestone ticked by hand.
-    // TODO core: replace with MilestoneProgress.current / .target.
-    static func numbers(_ progress: MilestoneProgress) -> (current: Double, target: Double, unit: String)? {
-        let milestone = progress.milestone
-        guard milestone.exercise != nil else { return nil }
-        if let target = milestone.loadValue {
-            let current = progress.set.flatMap { set in
-                set.loadValue.map { $0 * set.loadUnit.kilograms / milestone.loadUnit.kilograms }
-            } ?? 0
-            return ((current * 10).rounded() / 10, target, milestone.loadUnit.rawValue)
-        }
-        if let target = milestone.count {
-            let hold = progress.set?.kind == .hold
-            return (progress.set?.count ?? 0, target, hold ? "s" : "reps")
-        }
-        return nil
-    }
-
     /// How the latest sessions sat against the limits, in one line. Nil with no limits set.
-    // TODO core: replace with PlanGlance's last outcome.
+    // TODO core: PlanGlance has only the last session; this looks at the last three.
     static func limitStatus(_ checks: [RuleCheck], hasRule: Bool) -> (text: String, outcome: RuleOutcome)? {
         guard hasRule else { return nil }
         guard !checks.isEmpty else { return ("No sessions against the limits yet", .unknown) }

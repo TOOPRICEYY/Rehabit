@@ -36,7 +36,7 @@ struct PlanCard: View {
                 Button(action: onEdit) { Label("Add a plan", systemImage: "plus.circle") }
                     .buttonStyle(.bordered)
             } else {
-                let tokens = CoreStandIn.ruleShort(for: injury)
+                let tokens = model.ruleShort(for: injury)
                 if !tokens.isEmpty {
                     HStack(alignment: .center, spacing: 6) {
                         WrapStack(spacing: 6) { ForEach(tokens, id: \.self) { LimitToken(text: $0) } }
@@ -44,6 +44,10 @@ struct PlanCard: View {
                     }
                     .accessibilityElement(children: .contain)
                     .accessibilityLabel("Limits: \(tokens.joined(separator: ", "))")
+                }
+                if let glance = model.planGlance(for: injury), let routine = glance.routine, let done = glance.sessionsText {
+                    Label("\(routine.name) · \(done)", systemImage: "dumbbell")
+                        .font(.subheadline)
                 }
                 if let visit = plan.nextVisit {
                     Label("Next visit \(visit.readable)", systemImage: "calendar.badge.clock")
@@ -65,12 +69,23 @@ struct SessionsAgainstLimitsCard: View {
 
     var body: some View {
         let checks = model.ruleChecks(for: injury)
-        let tally = CoreStandIn.tally(checks)
+        let summary = model.ruleSummary(for: injury)
         DashboardCard(title: "Sessions against limits", systemImage: "checklist", tint: Palette.injury) {
             if checks.isEmpty {
                 Text("No sessions in the last 4 weeks").foregroundStyle(.secondary)
             } else {
-                TallyLine(tally: tally)
+                if let summary, let rule = injury.plan?.rule {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if rule.duringMax != nil {
+                            TallyLine(name: "Pain during", within: summary.duringWithin, over: summary.duringOver,
+                                      unknown: summary.duringUnknown)
+                        }
+                        if rule.settleHours != nil {
+                            TallyLine(name: "Settled", within: summary.settleWithin, over: summary.settleOver,
+                                      unknown: summary.settleUnknown)
+                        }
+                    }
+                }
                 VStack(spacing: 10) {
                     ForEach(checks.prefix(3)) { check in RuleCheckRow(check: check, rule: injury.plan?.rule) }
                 }
@@ -86,24 +101,34 @@ struct SessionsAgainstLimitsCard: View {
     }
 }
 
-/// "5 ✓ · 1 ! · 3 ?", said in words to VoiceOver.
+/// One limit over the period: "Pain during  5 ✓  1 !  3 ?", said in words to VoiceOver.
 struct TallyLine: View {
-    let tally: RuleTally
+    let name: String
+    let within: Int, over: Int, unknown: Int
 
     var body: some View {
-        HStack(spacing: 14) {
-            part(tally.within, .within)
-            part(tally.over, .over)
-            part(tally.unknown, .unknown)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 14) { title; Spacer(minLength: 4); counts }
+            VStack(alignment: .leading, spacing: 2) { title; counts }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(tally.within) within, \(tally.over) over, \(tally.unknown) not known")
+        .accessibilityLabel("\(name): \(within) within, \(over) over, \(unknown) not known")
+    }
+
+    private var title: some View { Text(name).font(.subheadline).foregroundStyle(.secondary) }
+
+    private var counts: some View {
+        HStack(spacing: 12) {
+            part(within, .within)
+            part(over, .over)
+            part(unknown, .unknown)
+        }
     }
 
     private func part(_ n: Int, _ outcome: RuleOutcome) -> some View {
-        HStack(spacing: 4) {
-            Text("\(n)").font(.title3.bold().monospacedDigit()).fontDesign(.rounded)
-            OutcomeMark(outcome: outcome)
+        HStack(spacing: 3) {
+            Text("\(n)").font(.headline.monospacedDigit()).fontDesign(.rounded)
+            OutcomeMark(outcome: outcome, size: 22)
         }
     }
 }
@@ -246,7 +271,8 @@ private struct MilestoneRow: View {
         let byHand = progress.milestone.exercise == nil
         let title = progress.milestone.title
         let name = title.isEmpty ? text : title
-        let numbers = CoreStandIn.numbers(progress)
+        let unit = progress.measure == .load ? progress.milestone.loadUnit.rawValue
+            : (progress.set?.kind == .hold ? "s" : "reps")
         // A set already met it: the flag says so and there is nothing to tick.
         let tickable = byHand || progress.milestone.doneOn != nil || !progress.isReached
         let content = HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -259,10 +285,10 @@ private struct MilestoneRow: View {
                 if !byHand && name != text {
                     Text(text).font(.subheadline).foregroundStyle(.secondary)
                 }
-                if let numbers, !progress.isReached {
-                    ProgressView(value: min(numbers.current / max(numbers.target, 0.0001), 1))
+                if !progress.isReached, let fraction = progress.fraction, let current = progress.current, let target = progress.target {
+                    ProgressView(value: fraction)
                         .tint(Palette.injury)
-                    Text("\(Format.number(numbers.current)) of \(Format.number(numbers.target)) \(numbers.unit)")
+                    Text("\(Format.number((current * 10).rounded() / 10)) of \(Format.number(target)) \(unit)")
                         .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
                 } else if let day = progress.reachedOn {
                     Text(progress.milestone.doneOn != nil ? "Ticked \(day.readable)" : "Reached \(day.readable)")
@@ -272,18 +298,18 @@ private struct MilestoneRow: View {
             Spacer(minLength: 0)
         }
         .contentShape(Rectangle())
-        Group {
-            if tickable {
-                Button(action: onToggle) { content }
-                    .buttonStyle(.plain)
-                    .accessibilityHint(progress.milestone.doneOn == nil ? "Ticks it as done today. Touch and hold to pick another day." : "Takes the tick away")
-                    .accessibilityAddTraits(progress.milestone.doneOn == nil ? [] : .isSelected)
-            } else {
-                content
-            }
+        let spoken = "\(name). \(byHand || name == text ? "" : "\(text). ")\(progress.isReached ? "" : "Not reached yet. ")\(progress.sentence)"
+        if tickable {
+            Button(action: onToggle) { content }
+                .buttonStyle(.plain)
+                .accessibilityLabel(spoken)
+                .accessibilityHint(progress.milestone.doneOn == nil ? "Ticks it as done today. Touch and hold to pick another day." : "Takes the tick away")
+                .accessibilityAddTraits(progress.milestone.doneOn == nil ? [] : .isSelected)
+        } else {
+            content
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(spoken)
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(name). \(byHand || name == text ? "" : "\(text). ")\(progress.isReached ? "" : "Not reached yet. ")\(progress.sentence)")
     }
 }
 
@@ -336,6 +362,9 @@ struct InjuryPlanEditorView: View {
     @State private var visit: Date?
     @State private var milestones: [Milestone] = []
     @State private var editing: MilestoneDraft?
+    /// The routine that is the plan's rehab session, and how many times a week.
+    @State private var routineID: String?
+    @State private var timesAWeek: Int?
     @State private var loaded = false
 
     var body: some View {
@@ -405,6 +434,20 @@ struct InjuryPlanEditorView: View {
                     Text("Milestones")
                 }
                 Section {
+                    Picker("Rehab session", selection: $routineID) {
+                        Text("None").tag(String?.none)
+                        ForEach(model.routines) { Text($0.name).tag(String?.some($0.id)) }
+                    }
+                    if routineID != nil {
+                        Stepper(value: Binding(get: { timesAWeek ?? 3 }, set: { timesAWeek = $0 }), in: 1...14) {
+                            LabeledContent("Times a week", value: timesAWeek.map { "\($0)" } ?? "Not set")
+                        }
+                        .accessibilityValue(timesAWeek.map { "\($0)" } ?? "Not set")
+                    }
+                } header: {
+                    Text("Rehab session")
+                }
+                Section {
                     Toggle("Next visit booked", isOn: $hasVisit)
                     if hasVisit {
                         // Picked on purpose: turning the switch on does not quietly book today.
@@ -467,6 +510,7 @@ struct InjuryPlanEditorView: View {
         }
         if let day = plan.nextVisit { hasVisit = true; visit = day.start() }
         milestones = plan.milestones
+        routineID = plan.routineID; timesAWeek = plan.frequencyPerWeek
     }
 
     private func save() {
@@ -486,9 +530,18 @@ struct InjuryPlanEditorView: View {
             return copy
         }
         let plan = InjuryPlan(rule: PainRule(duringMax: duringMax, settleHours: settleHours), milestones: kept,
-                              setBy: who, nextVisit: hasVisit ? visit.map { Day($0) } : nil)
+                              setBy: who, nextVisit: hasVisit ? visit.map { Day($0) } : nil,
+                              // The rehab session and how often are set elsewhere and kept as they are.
+                              routineID: current.plan?.routineID, frequencyPerWeek: current.plan?.frequencyPerWeek)
         current.plan = plan.isEmpty ? nil : plan
         model.save(current)
+        // The rehab session goes through the core, which keeps the plan whole around it.
+        let routine = routineID.flatMap { id in model.routines.first { $0.id == id } }
+        let often = routine == nil ? nil : timesAWeek
+        if let saved = model.injuries.first(where: { $0.id == current.id }),
+           saved.plan?.routineID != routine?.id || saved.plan?.frequencyPerWeek != often {
+            model.setPlanRoutine(routine, timesAWeek: often, for: saved)
+        }
         dismiss()
     }
 }

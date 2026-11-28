@@ -378,11 +378,14 @@ struct PainTrendChart: View {
             .sorted { ($0.answeredAt ?? $0.dueAt) < ($1.answeredAt ?? $1.dueAt) }
         let answers = readings.filter { $0.moment != .flare }
         let flares = readings.filter { $0.moment == .flare }
-        let during = model.timeline(for: injury, days: span).filter { $0.setPain != nil && $0.day >= first }
+        let timeline = model.timeline(for: injury, days: span).filter { $0.day >= first }
+        let during = timeline.filter { $0.setPain != nil }
+        // Days a session or an activity loaded the injury, set pain or not.
+        let trained = timeline.filter(\.trained)
         let limit = injury.plan?.rule?.duringMax
 
         VStack(alignment: .leading, spacing: 10) {
-            if readings.isEmpty && during.isEmpty {
+            if readings.isEmpty && during.isEmpty && trained.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(range == .all ? "No pain readings yet" : "No pain readings in this period")
                         .foregroundStyle(.secondary)
@@ -394,6 +397,13 @@ struct PainTrendChart: View {
                 .frame(maxWidth: .infinity, minHeight: 120, alignment: .leading)
             } else {
                 Chart {
+                    ForEach(trained) { d in
+                        PointMark(x: .value("Day", Format.date(d.day).addingTimeInterval(12 * 3600)), y: .value("Pain", 0))
+                            .symbol(.square)
+                            .symbolSize(18)
+                            .foregroundStyle(Palette.injury.opacity(0.6))
+                            .accessibilityLabel("\(d.day.readable), session")
+                    }
                     ForEach(during) { d in
                         RuleMark(x: .value("Day", Format.date(d.day).addingTimeInterval(12 * 3600)),
                                  yStart: .value("Pain", 0), yEnd: .value("Pain", d.setPain ?? 0))
@@ -438,7 +448,7 @@ struct PainTrendChart: View {
                 .chartYAxis { AxisMarks(position: .leading, values: [0, 5, 10]) }
                 .frame(height: 180)
                 .accessibilityIdentifier("pain-trend-chart")
-                legend(hasFlares: !flares.isEmpty, hasDuring: !during.isEmpty, hasLimit: limit != nil)
+                legend(hasFlares: !flares.isEmpty, hasDuring: !during.isEmpty, hasSessions: !trained.isEmpty, hasLimit: limit != nil)
             }
             if sinceOnset > 14 {
                 Picker("Period", selection: $range) {
@@ -451,7 +461,7 @@ struct PainTrendChart: View {
         }
     }
 
-    private func legend(hasFlares: Bool, hasDuring: Bool, hasLimit: Bool) -> some View {
+    private func legend(hasFlares: Bool, hasDuring: Bool, hasSessions: Bool, hasLimit: Bool) -> some View {
         WrapStack(spacing: 12) {
             HStack(spacing: 4) {
                 Capsule().fill(Palette.injury).frame(width: 14, height: 3)
@@ -467,6 +477,12 @@ struct PainTrendChart: View {
                 HStack(spacing: 4) {
                     Capsule().fill(Palette.injury.opacity(0.3)).frame(width: 5, height: 12)
                     Text("during sets")
+                }
+            }
+            if hasSessions {
+                HStack(spacing: 4) {
+                    Rectangle().fill(Palette.injury.opacity(0.6)).frame(width: 6, height: 6)
+                    Text("session")
                 }
             }
             if hasLimit {

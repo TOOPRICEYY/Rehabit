@@ -187,7 +187,7 @@ struct FigureView: View {
             switch level {
             case .empty:
                 shape.fill(Color(.systemBackground).opacity(0.6))
-            case .new where !compared:
+            case .new where !compared, .unknown:
                 shape.fill(HeatColor.loadedFill)
             case .new:
                 shape.fill(HeatColor.newFill)
@@ -404,7 +404,7 @@ struct TissueDetailSheet: View {
                         VStack(alignment: .trailing, spacing: 2) {
                             Text(ratioWords(detail)).font(.headline)
                             if compared {
-                                Text("usual week \(Int(detail.usualWeek.rounded()))").font(.caption).foregroundStyle(.secondary)
+                                Text("usual week \(detail.usualWeek.map { Int($0.rounded()) } ?? 0)").font(.caption).foregroundStyle(.secondary)
                             }
                         }
                     }

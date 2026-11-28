@@ -121,13 +121,13 @@ final class LinkAndReportTests: XCTestCase {
         XCTAssertTrue(quad.waitForExistence(timeout: 5))
         quad.tap()
         let add = app.buttons["Add a plan"]
-        for _ in 0..<8 where !(add.exists && add.isHittable) { app.swipeUp() }
+        app.scrollClear(add)
         add.tap()
         XCTAssertTrue(app.navigationBars["Plan"].waitForExistence(timeout: 3))
         app.buttons["Pain 3"].firstMatch.tap()
         app.navigationBars.buttons["Save"].tap()
 
-        app.tabBars.buttons["Train"].tap()
+        app.openTab("Train")
         app.buttons["Resume workout"].tap()
         let chip = any(app, "label BEGINSWITH 'Set 1, left, Single-Leg Extension' AND label ENDSWITH ', pain'")
         let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
