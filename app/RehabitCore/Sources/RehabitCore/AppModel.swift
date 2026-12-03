@@ -331,12 +331,15 @@ public final class AppModel {
     /// Statements about this set against the history: load jump, layoff, a tissue
     /// coming back from weeks of nothing, an injured tissue being loaded.
     public func advice(for set: WorkoutSet) -> [Advice] {
-        let others = ledgerHistory().filter { $0.id != set.id }.map(\.set)
+        // Averages spread from a watch's totals are load, but no load to judge a jump from.
+        let estimates = Set(allSets.filter(\.isEstimate).map(\.id))
+        let others = ledgerHistory().filter { $0.id != set.id && !estimates.contains($0.id) }.map(\.set)
         let step = loadStep(for: set.exercise, unit: set.loadUnit) * set.loadUnit.kilograms
         // The sets of this exercise and side already done in the same workout.
         let live = set.workoutID == active?.id
         let today = allSets.filter { $0.workoutID == set.workoutID && $0.id != set.id && $0.position < set.position
-            && $0.side == set.side && AppModel.normal($0.exercise) == AppModel.normal(set.exercise) && !(live && isPending($0)) }
+            && $0.side == set.side && AppModel.normal($0.exercise) == AppModel.normal(set.exercise) && !(live && isPending($0))
+            && !$0.isEstimate }
             .compactMap { ledger.ledgerSet($0, profile: profile(on: $0.workoutDay)).loadKg }.max()
         return advisor.advice(for: ledger.ledgerSet(set, profile: profile(on: set.workoutDay)), history: others,
                               injuries: injuries, stepKg: step, earlierTodayKg: today)

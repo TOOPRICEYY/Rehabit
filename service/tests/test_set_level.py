@@ -71,10 +71,11 @@ def test_rows_spread_from_watch_totals_arrive_as_estimates(con, profile, tmp_pat
     sets[0]["estimated"] = True
     sets[1]["notes"] = "From Garmin totals: 3 sets, 30 reps, average weight."   # made before the phone marked them
     sets[2]["peakHeartRate"] = 131
+    sets[2]["restAfterSeconds"] = 95
     app_export.import_export(con, _export(tmp_path / "x.json", [_workout("w1", day, "Legs")], sets), profile)
     rows = _rows(con)
     assert [r["granularity"] for r in rows] == ["estimated", "estimated", "set"]
-    assert rows[2]["peak_hr"] == 131
+    assert rows[2]["peak_hr"] == 131 and rows[2]["rest_after_seconds"] == 95
 
 
 def test_an_estimate_is_no_load_to_jump_from_or_to(con):

@@ -348,7 +348,7 @@ extension AppModel {
     private func recordBook(_ sessions: [ExerciseSession]) -> RecordBook {
         var book = RecordBook()
         for session in sessions {
-            for set in session.sets { book.add(setFacts(set), day: session.day, workoutID: session.workoutID) }
+            for set in session.sets where !set.isEstimate { book.add(setFacts(set), day: session.day, workoutID: session.workoutID) }
         }
         return book
     }
@@ -362,6 +362,8 @@ extension AppModel {
     /// and side begun before its workout. The set may be in the workout in
     /// progress, so a badge can show while it is logged.
     public func recordsBroken(by set: WorkoutSet) -> [RecordKind] {
+        // An average spread from totals is not a set, so it breaks nothing.
+        guard !set.isEstimate else { return [] }
         let start = workouts.first { $0.id == set.workoutID }?.start
             ?? (active?.id == set.workoutID ? active?.start : nil)
         let starts = Dictionary(workouts.map { ($0.id, $0.start) }, uniquingKeysWith: { a, _ in a })
@@ -377,7 +379,7 @@ extension AppModel {
         // equal sets is not a record again.
         if let day = before.last?.day ?? Optional(set.workoutDay) {
             for other in sets(named: set.exercise) where other.workoutID == set.workoutID && other.side == set.side
-                && other.id != set.id && other.position < set.position && !other.isWarmup {
+                && other.id != set.id && other.position < set.position && !other.isWarmup && !other.isEstimate {
                 book.add(setFacts(other), day: day, workoutID: set.workoutID)
             }
         }

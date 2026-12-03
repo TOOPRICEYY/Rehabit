@@ -216,8 +216,8 @@ def import_export(con: sqlite3.Connection, path: str | Path, profile: Profile) -
             "INSERT INTO set_entry(id, session_id, day, position, exercise_id, source_exercise,"
             " granularity, side, side_inferred, kind, set_count, reps, hold_seconds, load_value, load_unit,"
             " load_convention, load_kg, load_max_kg, set_type, rpe, pain, notes, source, tempo,"
-            " peak_hr, avg_hr, duration_seconds)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " peak_hr, avg_hr, duration_seconds, rest_after_seconds)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             ("app:" + s["id"], "app:" + s["workoutID"], s["workoutDay"], s.get("position", 0),
              pattern, s["exercise"], "estimated" if estimated else "set", s.get("side", "both"), 1 if s.get("sideInferred") else 0,
              s.get("kind", "reps"), 1,
@@ -227,7 +227,7 @@ def import_export(con: sqlite3.Connection, path: str | Path, profile: Profile) -
              None if rir is None else 10 - rir, _number(s.get("pain"), 0, 10), s.get("notes") or None, SOURCE,
              s.get("tempo") if isinstance(s.get("tempo"), str) else None,
              _number(s.get("peakHeartRate"), 20, 260), _number(s.get("averageHeartRate"), 20, 260),
-             _number(s.get("durationSeconds"), 0, 86_400)))
+             _number(s.get("durationSeconds"), 0, 86_400), _number(s.get("restAfterSeconds"), 0, 86_400)))
         counts["sets"] += 1
         if estimated:
             counts["estimated_sets"] = counts.get("estimated_sets", 0) + 1
