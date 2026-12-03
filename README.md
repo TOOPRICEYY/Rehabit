@@ -206,8 +206,15 @@ fixtures.
 
 ## Known limits
 
-- Garmin listings give per-exercise totals, not sets, and many rows are named "unknown".
-  Those rows are kept but carry no tissue load.
+- Garmin sets are read one by one where the source gives them (reps, weight, duration,
+  heart rate, rest after each set). Where only per-exercise totals exist, the service keeps
+  one total row (its heaviest load is known) and the phone's evenly spread rows are marked
+  `estimated`. Exercise rules (intensity jump, rep jump, unchanged, layoff) read measured
+  rows only: an average is not a set. Rows named "unknown" carry no tissue load.
+- Rep jump: the top set (heaviest, then most reps) against the best top set of the last
+  28 days at the same or a lighter load (within 2.5%), above 1.2 times. For a body-weight
+  exercise reps are the intensity. Unchanged needs the same top load and the same reps in
+  the top set; a session with no sets to read ends the run.
 - Tissue shares are estimates, stored with `estimate_source = 'default'`.
 - Sides for older rehab sessions are inferred from notes and the profile's rules.
 - Recovery does not yet change the dose. In the replay it did not separate the run-up to

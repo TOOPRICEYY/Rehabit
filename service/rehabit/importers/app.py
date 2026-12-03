@@ -207,22 +207,30 @@ def import_export(con: sqlite3.Connection, path: str | Path, profile: Profile) -
         if pattern is None:
             counts["unmapped"] += 1
         kg = _load_kg(s, _bodyweight_on(weights, s["workoutDay"], bodyweight_kg))
+        # Spread evenly from a watch's per-exercise totals: an average, not a set.
+        # Rows made before the phone marked them say so in their notes.
+        estimated = s.get("estimated") is True or str(s.get("notes") or "").startswith("From Garmin totals")
         rir = _number(s.get("repsInReserve"), 0, 10)
         load_value = _number(s.get("loadValue"), 0, 10_000)
         con.execute(
             "INSERT INTO set_entry(id, session_id, day, position, exercise_id, source_exercise,"
             " granularity, side, side_inferred, kind, set_count, reps, hold_seconds, load_value, load_unit,"
-            " load_convention, load_kg, load_max_kg, set_type, rpe, pain, notes, source, tempo)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " load_convention, load_kg, load_max_kg, set_type, rpe, pain, notes, source, tempo,"
+            " peak_hr, avg_hr, duration_seconds)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             ("app:" + s["id"], "app:" + s["workoutID"], s["workoutDay"], s.get("position", 0),
-             pattern, s["exercise"], "set", s.get("side", "both"), 1 if s.get("sideInferred") else 0,
+             pattern, s["exercise"], "estimated" if estimated else "set", s.get("side", "both"), 1 if s.get("sideInferred") else 0,
              s.get("kind", "reps"), 1,
              _number(s.get("reps"), 0, 100_000), _number(s.get("holdSeconds"), 0, 86_400), load_value,
              s.get("loadUnit") if load_value is not None else None, s.get("convention"),
              kg, kg, "warmup" if s.get("isWarmup") else (s.get("tag") or "normal"),
              None if rir is None else 10 - rir, _number(s.get("pain"), 0, 10), s.get("notes") or None, SOURCE,
-             s.get("tempo") if isinstance(s.get("tempo"), str) else None))
+             s.get("tempo") if isinstance(s.get("tempo"), str) else None,
+             _number(s.get("peakHeartRate"), 20, 260), _number(s.get("averageHeartRate"), 20, 260),
+             _number(s.get("durationSeconds"), 0, 86_400)))
         counts["sets"] += 1
+        if estimated:
+            counts["estimated_sets"] = counts.get("estimated_sets", 0) + 1
 
     for inj in raw.get("injuries", []):
         con.execute(

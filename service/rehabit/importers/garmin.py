@@ -1,9 +1,12 @@
 """Import Garmin activities from the bridge's activity listing (JSON files).
 
-The listing gives per-exercise totals for strength activities (sets, reps, average
-and heaviest weight), not individual sets, so each becomes one set_entry row with
-granularity='exercise_total'. Exact per-set data from the original activity files
-is a later importer; this one is enough to drive the ledger and flags.
+A strength activity that carries its sets (`strength.sets`, as the bridge's
+get_activity gives them: exercise, reps, weight, duration, heart rate, rest)
+becomes one set_entry row per set, granularity 'set'. One that carries only the
+listing's per-exercise totals (sets, reps, average and heaviest weight) becomes
+one row per exercise, granularity 'exercise_total': its heaviest load is known,
+its sets are not. Sets with no exercise name cannot be told apart, so a session
+with any such set falls back to its totals.
 """
 
 from __future__ import annotations
@@ -55,6 +58,59 @@ def _strength_rows(activity: dict, profile: Profile) -> list[dict]:
     return out
 
 
+def _seconds(text) -> float | None:
+    """ "2:25" or "1:02:03" or a number of seconds."""
+    if isinstance(text, (int, float)):
+        return float(text) if text >= 0 else None
+    if not isinstance(text, str) or not text.strip():
+        return None
+    try:
+        total = 0.0
+        for part in text.strip().split(":"):
+            total = total * 60 + float(part)
+        return total if total >= 0 else None
+    except ValueError:
+        return None
+
+
+def _hr(value) -> float | None:
+    return float(value) if isinstance(value, (int, float)) and 20 <= value <= 260 else None
+
+
+def _set_rows(activity: dict, profile: Profile) -> list[dict] | None:
+    """One row per working set, or None when the activity has no sets to read."""
+    sets = (activity.get("strength") or {}).get("sets") or []
+    if not sets or any(not (x.get("exercise") or "").strip() for x in sets):
+        return None
+    out = []
+    for x in sets:
+        reps = x.get("reps") or 0
+        if not isinstance(reps, (int, float)) or reps <= 0:
+            continue
+        name = x["exercise"].strip()
+        exercise_id = library.match_exercise(name)
+        weight = x.get("weight_kg")
+        weight = float(weight) if isinstance(weight, (int, float)) and 0 < weight < 1000 else None
+        notes = None
+        if exercise_id == "pull_up" and weight and weight > MAX_ADDED_PULLUP_KG:
+            exercise_id, notes = "pulldown", "treated as a pulldown: weight too high to be added load"
+        bw_share = library.EXERCISES[exercise_id][1] if exercise_id else 0.0
+        if bw_share > 0:
+            convention = "bodyweight_plus" if weight else "bodyweight"
+            load_kg = profile.bodyweight_kg * bw_share + (weight or 0)
+        else:
+            convention, load_kg = ("total", weight) if weight else (None, None)
+        out.append({
+            "exercise_id": exercise_id, "source_exercise": name, "granularity": "set",
+            "set_count": 1, "reps": float(reps), "load_value": weight, "convention": convention,
+            "load_kg": load_kg, "load_max_kg": load_kg, "notes": notes,
+            "peak_hr": _hr(x.get("hr_max")), "avg_hr": _hr(x.get("hr_avg")),
+            "duration_seconds": _seconds(x.get("duration_seconds")),
+            "rest_after_seconds": _seconds(x.get("rest_after")),
+        })
+    return out
+
+
 def import_listing(con: sqlite3.Connection, paths: list[str | Path], profile: Profile) -> dict:
     con.execute("DELETE FROM set_entry WHERE source = ?", (SOURCE,))
     con.execute("DELETE FROM session WHERE source = ?", (SOURCE,))
@@ -88,20 +144,27 @@ def import_listing(con: sqlite3.Connection, paths: list[str | Path], profile: Pr
             counts["gym" if is_gym else "cardio"] += 1
             if not is_gym:
                 continue
-            for position, r in enumerate(_strength_rows(act, profile)):
+            rows = _set_rows(act, profile)
+            if rows is None:
+                rows = _strength_rows(act, profile)
+            else:
+                counts["sessions_with_sets"] = counts.get("sessions_with_sets", 0) + 1
+            for position, r in enumerate(rows):
                 if r["exercise_id"] is None:
                     counts["unmapped_rows"] += 1
                 con.execute(
                     "INSERT INTO set_entry(id, session_id, day, position, exercise_id,"
                     " source_exercise, granularity, side, kind, set_count, reps, load_value,"
-                    " load_unit, load_convention, load_kg, load_max_kg, notes, source)"
-                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    " load_unit, load_convention, load_kg, load_max_kg, notes, source,"
+                    " peak_hr, avg_hr, duration_seconds, rest_after_seconds)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         f"{session_id}:{position}", session_id, act["start"][:10], position,
-                        r["exercise_id"], r["source_exercise"], "exercise_total", "both",
+                        r["exercise_id"], r["source_exercise"], r.get("granularity", "exercise_total"), "both",
                         "reps", r["set_count"], r["reps"], r["load_value"],
                         "kg" if r["load_value"] else None, r["convention"], r["load_kg"],
                         r["load_max_kg"], r["notes"], SOURCE,
+                        r.get("peak_hr"), r.get("avg_hr"), r.get("duration_seconds"), r.get("rest_after_seconds"),
                     ),
                 )
                 counts["rows"] += 1

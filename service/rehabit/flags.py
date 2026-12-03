@@ -38,6 +38,8 @@ class Thresholds:
     cluster_window: int = 9            # ... within this many days
     freeze_sessions: int = 6           # sessions at one unchanged load ...
     freeze_span_days: int = 28         # ... spanning at least this long
+    rep_jump: float = 1.2              # top-set reps against the 28-day best top set at no more load
+    same_load: float = 0.025           # loads this close are one load: plate steps and a day's body weight
     layoff_days: int = 7               # gap after which the load should step back
     compensation_ratio: float = 1.3    # other side's chronic load against onset
     compensation_asymmetry: float = 1.25   # ... and against the injured side's own, on that day
@@ -298,31 +300,78 @@ def _tissue_flags(con, t: Thresholds) -> None:
                             detail=f"{tissue} ({side}) loaded on {in_window} of the last {t.cluster_window} days")
 
 
-def _exercise_flags(con, t: Thresholds, settings: Settings) -> None:
+# Rows whose numbers were measured set by set, or as a per-exercise total whose
+# heaviest load the source gave. A row spread evenly from totals ("estimated")
+# carries an average for its load and an average for its reps: neither is a set.
+_MEASURED = ("set", "exercise_total")
+
+
+def _session_tops(con, settings: Settings) -> dict[tuple[str, str], list[dict]]:
+    """Each exercise's sessions, oldest first, from measured rows only: the
+    heaviest load, and where the source gave sets, the sets themselves."""
     by_key: dict[tuple[str, str], list[dict]] = defaultdict(list)
     for rec in set_doses(con, settings):
         row = rec["row"]
+        if row["granularity"] not in _MEASURED:
+            continue
         top = row["load_max_kg"] or row["load_kg"]
-        if not top:
+        if not top or top <= 0:
             continue
         key = reference_key(row)
         sessions = by_key[key]
-        if sessions and sessions[-1]["day"] == rec["day"]:
-            sessions[-1]["top"] = max(sessions[-1]["top"], top)
-            sessions[-1]["reference"] = sessions[-1]["reference"] or rec["reference_kg"]
-        else:
-            sessions.append({"day": rec["day"], "top": top, "reference": rec["reference_kg"],
+        if not sessions or sessions[-1]["day"] != rec["day"]:
+            sessions.append({"day": rec["day"], "top": 0.0, "sets": [], "per_set": True,
                              "name": row["source_exercise"], "exercise_id": row["exercise_id"],
                              "side": row["side"]})
-    for sessions in by_key.values():
+        s = sessions[-1]
+        s["top"] = max(s["top"], top)
+        if row["granularity"] != "set":
+            s["per_set"] = False
+        elif row["kind"] == "reps" and (row["reps"] or 0) > 0 and row["set_type"] != "warmup":
+            keys = row.keys()
+            s["sets"].append({"load": row["load_kg"] or top, "reps": row["reps"],
+                              "peak_hr": row["peak_hr"] if "peak_hr" in keys else None})
+    return by_key
+
+
+def _top_set(session: dict, t: Thresholds) -> dict | None:
+    """The heaviest set, and among sets at that load the one with the most reps.
+    For a body-weight exercise every set is at one load, so it is the most reps."""
+    if not session["per_set"] or not session["sets"]:
+        return None
+    heaviest = max(x["load"] for x in session["sets"])
+    at_top = [x for x in session["sets"] if x["load"] >= heaviest * (1 - t.same_load)]
+    return max(at_top, key=lambda x: x["reps"])
+
+
+def _exercise_flags(con, t: Thresholds, settings: Settings) -> None:
+    window = settings.reference_window_days
+    for sessions in _session_tops(con, settings).values():
         for i, s in enumerate(sessions):
             common = dict(scope_type="exercise", scope=s["name"], side=s["side"],
                           exercise_id=s["exercise_id"])
-            if s["reference"] and s["top"] > s["reference"] * t.intensity_jump:
-                ratio = s["top"] / s["reference"]
+            prior = [x for x in sessions[:i] if 0 < (s["day"] - x["day"]).days <= window]
+            # Intensity: the heaviest load against the heaviest of the last 28 days.
+            reference = max((x["top"] for x in prior), default=None)
+            if reference and s["top"] > reference * t.intensity_jump:
+                ratio = s["top"] / reference
                 _insert(con, s["day"], "intensity_jump", value=ratio, threshold=t.intensity_jump,
                         detail=f"{s['name']} at {s['top'] / 0.45359237:.0f} lb, {ratio:.2f} times the 28-day heaviest",
                         **common)
+            # Reps: the top set against the best top set of the last 28 days at the
+            # same or a lighter load. For a body-weight exercise reps are the intensity.
+            top = _top_set(s, t)
+            earlier = [x for x in (_top_set(p, t) for p in prior) if x and x["load"] <= top["load"] * (1 + t.same_load)] if top else []
+            best = max((x["reps"] for x in earlier), default=None)
+            if top and best and top["reps"] > best * t.rep_jump:
+                ratio = top["reps"] / best
+                detail = (f"{s['name']} top set of {top['reps']:g} reps against a 28-day best of {best:g}"
+                          f" at the same or a lighter load, {ratio:.2f} times")
+                others = [x["peak_hr"] for x in s["sets"] if x is not top and x["peak_hr"]]
+                if top["peak_hr"] and others:
+                    detail += (f"; its heart rate peaked at {top['peak_hr']:.0f} against"
+                               f" {min(others):.0f} to {max(others):.0f} in the other sets")
+                _insert(con, s["day"], "rep_jump", value=ratio, threshold=t.rep_jump, detail=detail, **common)
             if i == 0:
                 continue
             prev = sessions[i - 1]
@@ -331,17 +380,22 @@ def _exercise_flags(con, t: Thresholds, settings: Settings) -> None:
                 _insert(con, s["day"], "layoff_no_step_back", value=gap, threshold=t.layoff_days,
                         detail=f"{s['name']} resumed after {gap} days at the same or a heavier load",
                         **common)
-            recent = [x for x in sessions[: i + 1] if (s["day"] - x["day"]).days <= 42]
+            # Unchanged: the same top load and the same reps in the top set. A
+            # session with no sets to read is not known to be unchanged, and ends the run.
+            if top is None:
+                continue
             run = []
-            for x in reversed(recent):
-                if abs(x["top"] - s["top"]) <= 0.01 * s["top"]:
+            for x in reversed([x for x in sessions[: i + 1] if (s["day"] - x["day"]).days <= 42]):
+                xt = _top_set(x, t)
+                if xt and abs(x["top"] - s["top"]) <= 0.01 * s["top"] and xt["reps"] == top["reps"]:
                     run.append(x)
                 else:
                     break
             if (len(run) >= t.freeze_sessions
                     and (run[0]["day"] - run[-1]["day"]).days >= t.freeze_span_days):
                 _insert(con, s["day"], "freeze", value=len(run), threshold=t.freeze_sessions,
-                        detail=f"{s['name']} unchanged for {len(run)} sessions over {(run[0]['day'] - run[-1]['day']).days} days",
+                        detail=f"{s['name']} unchanged for {len(run)} sessions over {(run[0]['day'] - run[-1]['day']).days} days"
+                               f" ({top['reps']:g} reps in the top set at {s['top'] / 0.45359237:.0f} lb)",
                         **common)
 
 

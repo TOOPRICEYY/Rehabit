@@ -55,7 +55,7 @@ CREATE TABLE IF NOT EXISTS set_entry (
   position INTEGER NOT NULL,
   exercise_id TEXT,              -- null when the source name could not be mapped
   source_exercise TEXT NOT NULL, -- the name exactly as the source gave it
-  granularity TEXT NOT NULL,     -- set | exercise_total
+  granularity TEXT NOT NULL,     -- set | exercise_total | estimated (spread evenly from totals)
   side TEXT NOT NULL,            -- left | right | both
   side_inferred INTEGER NOT NULL DEFAULT 0,
   kind TEXT NOT NULL,            -- reps | hold
