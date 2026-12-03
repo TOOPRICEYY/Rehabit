@@ -366,6 +366,11 @@ struct ReadOnlySetRow: View {
                 Text("\(Format.side(set.side).lowercased()) side\(set.sideInferred == true ? ", inferred" : "")")
                     .font(.caption2).foregroundStyle(.secondary)
             }
+            if set.isEstimate {
+                Text("estimated from totals").font(.caption2).foregroundStyle(.secondary)
+            } else if let peak = set.peakHeartRate {
+                Text("peak \(Int(peak)) bpm").font(.caption2).foregroundStyle(.secondary)
+            }
             if !set.notes.isEmpty {
                 Text(set.notes).font(.caption).foregroundStyle(.secondary)
             }
