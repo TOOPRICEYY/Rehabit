@@ -28,6 +28,10 @@ ADDED_COLUMNS = (
     ("injury", "plan", "TEXT"),           # JSON: the limits and milestones set for it
     ("session", "counts_as", "TEXT"),     # the activity pattern the person chose for a recording
     ("session", "steps", "REAL"),         # steps the recording counted, for activities on foot
+    ("set_entry", "peak_hr", "REAL"),     # the highest heart rate during the set, where the watch gave it
+    ("set_entry", "avg_hr", "REAL"),
+    ("set_entry", "duration_seconds", "REAL"),  # from starting the set to finishing it
+    ("set_entry", "rest_after_seconds", "REAL"),
 )
 
 
