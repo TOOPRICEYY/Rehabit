@@ -98,6 +98,8 @@ final class HeatmapTests: XCTestCase {
     }
 
     func testStepBackAndLargestText() {
+        // Five launches and about twenty-five screenshots: more than the usual two minutes.
+        executionTimeAllowance = 300
         XCUIDevice.shared.appearance = .light
         let app = open()
         app.buttons["Earlier week"].tap()
@@ -125,6 +127,39 @@ final class HeatmapTests: XCTestCase {
             }
         }
         XCUIDevice.shared.appearance = .light
+    }
+
+    /// A tap on a muscle or a tendon opens that tissue on that side; on the
+    /// front figure the person's left is on the viewer's right, on the back on the left.
+    func testTapsLandOnTheRightTissueAndSide() {
+        XCUIDevice.shared.appearance = .light
+        let app = open()
+        func element(_ figure: String, _ label: String) -> XCUIElement {
+            app.descendants(matching: .any)[figure]
+                .descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch
+        }
+        for figure in ["Front of the body", "Back of the body"] {
+            let tissue = figure.hasPrefix("Front") ? "quadriceps" : "hamstrings"
+            let left = element(figure, "Left \(tissue)"), right = element(figure, "Right \(tissue)")
+            XCTAssertTrue(left.waitForExistence(timeout: 3) && right.exists, figure)
+            if figure.hasPrefix("Front") {
+                XCTAssertGreaterThan(left.frame.midX, right.frame.midX, "front: the left side is on the viewer's right")
+            } else {
+                XCTAssertLessThan(left.frame.midX, right.frame.midX, "back: the left side is on the viewer's left")
+            }
+        }
+        let cases = [("Front of the body", "Right quadriceps"), ("Front of the body", "Left patellar tendon"),
+                     ("Front of the body", "Right patellar tendon"), ("Back of the body", "Left hamstrings"),
+                     ("Back of the body", "Right achilles tendon"), ("Back of the body", "Left achilles tendon")]
+        for (figure, label) in cases {
+            let target = element(figure, label)
+            XCTAssertTrue(target.waitForExistence(timeout: 3), label)
+            guard target.exists else { continue }
+            target.tap()
+            XCTAssertTrue(app.navigationBars[label].waitForExistence(timeout: 3), "a tap on \(label) opens \(label)")
+            if app.buttons["Done"].exists { app.buttons["Done"].tap() }
+            sleep(1)
+        }
     }
 
     func testEmpty() {
