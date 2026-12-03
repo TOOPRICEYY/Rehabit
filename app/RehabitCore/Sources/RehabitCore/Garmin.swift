@@ -309,6 +309,10 @@ extension AppModel {
     @MainActor
     public func importGarminWorkouts(from client: GarminClient, days: Int = 90) async -> ImportSummary? {
         let today = Day(now(), in: zone)
+        // Once, after per-set reading arrived: go back 90 days so strength sessions
+        // read from totals get their sets as recorded. Only those sessions' files are downloaded.
+        let backfill = !profile.garminSetsBackfilled
+        let days = backfill ? max(days, 90) : days
         do {
             // Sessions already here with sets as recorded (or edited, or deleted) need no file;
             // new ones and those still holding made-up sets do.
@@ -322,7 +326,9 @@ extension AppModel {
             }
             // The watch does not record which side a set was done on, and a
             // one-sided injury says nothing about it: the watch may hold either side.
-            return importWorkouts(found, source: GarminSource.sourceName, inferSide: false)
+            let summary = importWorkouts(found, source: GarminSource.sourceName, inferSide: false)
+            if backfill { var p = profile; p.garminSetsBackfilled = true; profile = p }
+            return summary
         } catch {
             lastError = String(describing: error)
             return nil

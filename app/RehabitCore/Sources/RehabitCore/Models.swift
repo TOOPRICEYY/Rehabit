@@ -499,6 +499,9 @@ public struct Profile: Codable, Equatable, Sendable {
     public var exerciseNotes: [String: String]
     /// Ask how hard the session felt when it is finished.
     public var askEffort: Bool
+    /// The one Garmin read that went back 90 days to replace strength sets made
+    /// up from totals with the sets as recorded has been done.
+    public var garminSetsBackfilled = false
     public init(bodyweightKg: Double? = nil, unit: WeightUnit = .lb, dailyCheckIn: Bool = true, morningHour: Int = 8,
                 defaultRestSeconds: Int = 120, restSeconds: [String: Int] = [:], exerciseNotes: [String: String] = [:],
                 askEffort: Bool = true) {
@@ -510,6 +513,7 @@ public struct Profile: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case bodyweightKg, unit, dailyCheckIn, morningHour, defaultRestSeconds, restSeconds, exerciseNotes, askEffort
+        case garminSetsBackfilled
     }
 
     /// An unrecognised unit falls back to pounds; it must not cost the body weight.
@@ -523,5 +527,6 @@ public struct Profile: Codable, Equatable, Sendable {
         restSeconds = (try? c.decodeIfPresent([String: Int].self, forKey: .restSeconds)) ?? [:]
         exerciseNotes = (try? c.decodeIfPresent([String: String].self, forKey: .exerciseNotes)) ?? [:]
         askEffort = (try? c.decodeIfPresent(Bool.self, forKey: .askEffort)) ?? true
+        garminSetsBackfilled = (try? c.decodeIfPresent(Bool.self, forKey: .garminSetsBackfilled)) ?? false
     }
 }

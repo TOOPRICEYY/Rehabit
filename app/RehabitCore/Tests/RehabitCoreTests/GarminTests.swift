@@ -8,6 +8,8 @@ final class FakeGarmin: HTTPTransport, @unchecked Sendable {
     var rejectFirstGet = false
     var status = 200
     var answers: [(String, String)] = []
+    /// Files by a piece of their URL, such as an activity's FIT download.
+    var files: [(String, [UInt8])] = []
     let token: String
 
     init(expires: Double) {
@@ -22,6 +24,8 @@ final class FakeGarmin: HTTPTransport, @unchecked Sendable {
     func get(_ url: String, headers: [String: String]) async throws -> HTTPReply {
         asked.append((url, headers))
         if rejectFirstGet { rejectFirstGet = false; return HTTPReply(status: 401, body: Data()) }
+        if let file = files.first(where: { url.contains($0.0) }) { return HTTPReply(status: 200, body: Data(file.1)) }
+        if url.contains("/download-service/") { return HTTPReply(status: 404, body: Data()) }
         let body = answers.first { url.contains($0.0) }?.1 ?? "[]"
         return HTTPReply(status: status, body: Data(body.utf8))
     }

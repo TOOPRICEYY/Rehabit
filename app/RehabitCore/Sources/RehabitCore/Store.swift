@@ -230,12 +230,12 @@ public final class Store {
     }
 
     /// Saves many records as one change: all of them or none.
-    /// Deletes some sets and saves others as one change: all of it or none.
+    /// Saves new sets, then deletes the ones they replace. New ones first, so a
+    /// failure part way leaves the session with sets rather than without.
+    /// (Each delete is its own transaction; transactions do not nest.)
     public func replaceSets(_ ids: [String], with sets: [WorkoutSet], at time: Date) throws {
-        try db.transaction {
-            for id in ids { try delete(WorkoutSet.self, id: id, at: time) }
-            for set in sets { try save(set) }
-        }
+        try saveAll(sets)
+        for id in ids { try delete(WorkoutSet.self, id: id, at: time) }
     }
 
     public func saveAll<R: Record>(_ records: [R]) throws {
