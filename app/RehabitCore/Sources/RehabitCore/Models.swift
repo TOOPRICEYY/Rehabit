@@ -224,6 +224,16 @@ public struct WorkoutSet: Record, Equatable {
     /// True for a set laid out from a routine or a repeat and not touched
     /// since: its numbers are last time's, not something the person entered.
     public var planned: Bool?
+    /// Made up from a source's totals (Garmin's sets and reps per exercise,
+    /// spread evenly), not recorded set by set. Load rules should not read
+    /// its reps or weight as measured. Nil for a set logged or read as it was.
+    public var estimated: Bool?
+    /// As the watch recorded the set: how long it took, its heart rate, and
+    /// the rest before the next set. Nil when not recorded.
+    public var durationSeconds: Double?
+    public var averageHeartRate: Double?
+    public var peakHeartRate: Double?
+    public var restAfterSeconds: Double?
     public var notes: String
     public var updatedAt: Date
     public var parentID: String? { workoutID }

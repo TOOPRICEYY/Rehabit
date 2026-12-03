@@ -36,13 +36,23 @@ public struct ImportedSet: Equatable, Sendable {
     public var repsInReserve: Double?
     public var pain: Double?
     public var notes: String
+    /// Spread from the source's totals rather than recorded set by set.
+    public var estimated = false
+    public var durationSeconds: Double?
+    public var averageHeartRate: Double?
+    public var peakHeartRate: Double?
+    public var restAfterSeconds: Double?
 
     public init(exercise: String, side: Side? = nil, kind: SetKind = .reps, reps: Double? = nil,
                 holdSeconds: Double? = nil, loadValue: Double? = nil, loadUnit: WeightUnit = .lb,
-                isWarmup: Bool = false, repsInReserve: Double? = nil, pain: Double? = nil, notes: String = "") {
+                isWarmup: Bool = false, repsInReserve: Double? = nil, pain: Double? = nil, notes: String = "",
+                estimated: Bool = false, durationSeconds: Double? = nil, averageHeartRate: Double? = nil,
+                peakHeartRate: Double? = nil, restAfterSeconds: Double? = nil) {
         self.exercise = exercise; self.side = side; self.kind = kind; self.reps = reps
         self.holdSeconds = holdSeconds; self.loadValue = loadValue; self.loadUnit = loadUnit
         self.isWarmup = isWarmup; self.repsInReserve = repsInReserve; self.pain = pain; self.notes = notes
+        self.estimated = estimated; self.durationSeconds = durationSeconds; self.averageHeartRate = averageHeartRate
+        self.peakHeartRate = peakHeartRate; self.restAfterSeconds = restAfterSeconds
     }
 }
 
@@ -53,6 +63,8 @@ public struct ImportSummary: Equatable, Sendable {
     public var activitiesAdded = 0
     /// Sessions with no sets already here that were renamed or changed on the watch since.
     public var activitiesUpdated = 0
+    /// Sessions already here whose made-up sets were replaced by the sets as recorded.
+    public var workoutsUpdated = 0
     public var setsAdded = 0
     /// Workouts already here, or deleted here earlier, and so left alone.
     public var workoutsSkipped = 0
@@ -299,6 +311,34 @@ extension AppModel {
         return changed.count
     }
 
+    /// A session already here whose sets were all made up from the source's
+    /// totals gets the sets as recorded instead. A side chosen by hand for an
+    /// exercise carries over to its new sets. False when the session is not
+    /// here, was deleted, or has any set that was recorded or entered as it was.
+    func replaceEstimated(workoutID: String, with fresh: [WorkoutSet]) throws -> Bool {
+        guard workouts.contains(where: { $0.id == workoutID }) else { return false }
+        let old = allSets.filter { $0.workoutID == workoutID }
+        guard !old.isEmpty, old.allSatisfy({ $0.estimated == true || $0.notes.hasPrefix("From Garmin totals") }) else { return false }
+        // The side of each exercise, where the person set one for all of its sets.
+        var sides: [String: Side] = [:]
+        for (exercise, sets) in Dictionary(grouping: old, by: \.exercise) {
+            let chosen = Set(sets.map(\.side))
+            if chosen.count == 1, let side = chosen.first, side != .both, sets.allSatisfy({ $0.sideInferred != true }) {
+                sides[exercise] = side
+            }
+        }
+        let time = now()
+        var replacement: [WorkoutSet] = []
+        for var set in fresh {
+            set.id = workoutID + ":set:" + String(set.position)
+            if let side = sides[set.exercise] { set.side = side; set.sideInferred = false }
+            set.updatedAt = time
+            replacement.append(set)
+        }
+        try store.replaceSets(old.map(\.id), with: replacement, at: time)
+        return true
+    }
+
     /// An activity already here, brought up to date with the watch: a new name
     /// (unless it was renamed here) and new totals. What the person chose it
     /// counts as, the effort, notes and times stay. Nil when nothing changed,
@@ -343,13 +383,17 @@ extension AppModel {
                     let bodyweight = own == .bodyweight || own == .bodyweightPlus || own == .bodyweightMinus
                     let convention: LoadConvention = !bodyweight ? own
                         : s.loadValue == nil ? .bodyweight : (own == .bodyweightMinus ? .bodyweightMinus : .bodyweightPlus)
-                    sets.append(WorkoutSet(
+                    var made = WorkoutSet(
                         id: id + ":" + String(position), workout: workout, position: position,
                         exercise: match.entry.name, pattern: match.pattern, side: side, sideInferred: guessed,
                         kind: s.kind,
                         reps: s.reps, holdSeconds: s.holdSeconds, loadValue: s.loadValue, loadUnit: s.loadUnit,
                         convention: convention, repsInReserve: s.repsInReserve, pain: s.pain,
-                        isWarmup: s.isWarmup, notes: s.notes, updatedAt: workout.start))
+                        isWarmup: s.isWarmup, notes: s.notes, updatedAt: workout.start)
+                    made.estimated = s.estimated ? true : nil
+                    made.durationSeconds = s.durationSeconds; made.averageHeartRate = s.averageHeartRate
+                    made.peakHeartRate = s.peakHeartRate; made.restAfterSeconds = s.restAfterSeconds
+                    sets.append(made)
                 }
                 if try store.addIfNew(workout, sets: sets) {
                     if item.activity != nil, sets.isEmpty, let end = workout.end {
@@ -359,6 +403,11 @@ extension AppModel {
                     }
                     if item.activity != nil { summary.activitiesAdded += 1 } else { summary.workoutsAdded += 1 }
                     summary.setsAdded += sets.count; summary.sidesInferred += inferred
+                } else if item.activity == nil, !sets.isEmpty, !item.sets.contains(where: \.estimated),
+                          try replaceEstimated(workoutID: id, with: sets) {
+                    // Read again now that the watch's own sets are known: they replace the made-up ones.
+                    summary.workoutsUpdated += 1
+                    summary.setsAdded += sets.count
                 } else if let fresh = item.activity, let changed = refreshed(id: id, title: item.title, activity: fresh) {
                     update(changed)
                     summary.activitiesUpdated += 1

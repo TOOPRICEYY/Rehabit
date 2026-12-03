@@ -84,6 +84,44 @@ public actor GarminClient {
         return value
     }
 
+    /// A file's bytes, such as an activity's original FIT (in a ZIP).
+    private func file(_ path: String) async throws -> [UInt8] {
+        var reply = try await transport.get(GarminClient.base + path,
+                                            headers: ["Authorization": "Bearer " + (try await bearer()), "Accept": "*/*"])
+        if reply.status == 401 {
+            reply = try await transport.get(GarminClient.base + path,
+                                            headers: ["Authorization": "Bearer " + (try await bearer(fresh: true)), "Accept": "*/*"])
+        }
+        guard reply.status == 200 else { throw GarminClient.explain(reply.status) }
+        return [UInt8](reply.body)
+    }
+
+    /// The sets of a strength session as the watch recorded them, named from
+    /// its per-exercise totals. Nil when the file cannot be read or the names
+    /// cannot be matched to the sets with certainty.
+    func recordedSets(activityID: String, totals: [GarminSets.Totals], unit: WeightUnit) async -> [ImportedSet]? {
+        guard let blob = try? await file("/download-service/files/activity/\(activityID)"),
+              let fit = try? FitDecoder.decode(blob) else { return nil }
+        let recorded = GarminSets.recorded(fit)
+        guard let names = GarminSets.names(for: recorded, totals: totals) else { return nil }
+        // A cardio block timed inside a strength session (a bike, say) has no reps and no weight: not a set.
+        return zip(recorded, names).filter { ($0.0.reps ?? 0) > 0 || ($0.0.weightKg ?? 0) > 0 }.map { set, code in
+            var name = GarminClient.title(code)
+            if let kg = set.weightKg, kg > GarminClient.maxAddedPullUpKg, ExerciseMatcher.pattern(for: name) == "pull_up" {
+                name = "Lat Pulldown"
+            }
+            return ImportedSet(exercise: name, reps: set.reps.map(Double.init),
+                               loadValue: set.weightKg.map { GarminClient.rounded($0, unit) }, loadUnit: unit,
+                               durationSeconds: set.duration > 0 ? set.duration : nil, averageHeartRate: set.averageHR,
+                               peakHeartRate: set.peakHR, restAfterSeconds: set.restAfter)
+        }
+    }
+
+    /// Whole plates and dumbbells: the nearest half pound, or tenth of a kilogram.
+    static func rounded(_ kg: Double, _ unit: WeightUnit) -> Double {
+        unit == .lb ? (kg / WeightUnit.lb.kilograms * 2).rounded() / 2 : (kg * 10).rounded() / 10
+    }
+
     /// Checks that the key works, without reading any data.
     public func verify() async throws { _ = try await bearer(fresh: true) }
 
@@ -161,7 +199,10 @@ public actor GarminClient {
     /// sets and every set carries the average weight per rep. Weights arrive
     /// in grams. Anything else (a run, a ride, a walk, yoga) comes as an
     /// activity with its totals and no sets: distance in metres, duration in seconds.
-    public func workouts(from: Day, through: Day, zone: TimeZone, unit: WeightUnit) async throws -> [ImportedWorkout] {
+    /// `needsSets` says which strength sessions (by Garmin id) still need their
+    /// sets as recorded; for the others the original file is not downloaded.
+    public func workouts(from: Day, through: Day, zone: TimeZone, unit: WeightUnit,
+                         needsSets: (String) -> Bool = { _ in true }) async throws -> [ImportedWorkout] {
         var out: [ImportedWorkout] = [], offset = 0
         let page = 100
         while true {
@@ -198,7 +239,22 @@ public actor GarminClient {
                 var workout = ImportedWorkout(
                     sourceID: String(Int64(id)), title: named ?? "Strength",
                     start: start, end: start.addingTimeInterval(max(0, seconds)), day: day)
-                for exercise in (GarminClient.dict(activity, "summarizedExerciseSets") as? [Any]) ?? [] {
+                let summaries = (GarminClient.dict(activity, "summarizedExerciseSets") as? [Any]) ?? []
+                let totals = summaries.compactMap { x -> GarminSets.Totals? in
+                    guard let sets = GarminClient.number(GarminClient.dict(x, "sets")), sets > 0 else { return nil }
+                    let code = (GarminClient.dict(x, "subCategory") as? String) ?? (GarminClient.dict(x, "category") as? String) ?? "UNKNOWN"
+                    return GarminSets.Totals(name: code, sets: Int(sets),
+                                             reps: GarminClient.number(GarminClient.dict(x, "reps")).map { Int($0) },
+                                             maxWeightGrams: GarminClient.number(GarminClient.dict(x, "maxWeight")))
+                }
+                let sourceID = String(Int64(id))
+                if needsSets(sourceID), let recorded = await recordedSets(activityID: sourceID, totals: totals, unit: unit) {
+                    workout.sets = recorded
+                    out.append(workout)
+                    continue
+                }
+                // No sets as recorded: spread the totals, and say they are estimates.
+                for exercise in summaries {
                     let reps = Int(GarminClient.number(GarminClient.dict(exercise, "reps")) ?? 0)
                     guard reps > 0 else { continue }
                     let sets = max(1, min(reps, Int(GarminClient.number(GarminClient.dict(exercise, "sets")) ?? 1)))
@@ -217,7 +273,7 @@ public actor GarminClient {
                         workout.sets.append(ImportedSet(
                             exercise: name, reps: Double(reps / sets + (index < reps % sets ? 1 : 0)),
                             loadValue: load, loadUnit: unit,
-                            notes: "From Garmin totals: \(sets) sets, \(reps) reps, average weight."))
+                            notes: "From Garmin totals: \(sets) sets, \(reps) reps, average weight.", estimated: true))
                     }
                 }
                 out.append(workout)
@@ -254,8 +310,16 @@ extension AppModel {
     public func importGarminWorkouts(from client: GarminClient, days: Int = 90) async -> ImportSummary? {
         let today = Day(now(), in: zone)
         do {
+            // Sessions already here with sets as recorded (or edited, or deleted) need no file;
+            // new ones and those still holding made-up sets do.
+            let present = Dictionary(grouping: allSets.filter { $0.workoutID.hasPrefix(GarminSource.sourceName + ":") }, by: \.workoutID)
+            let live = Set(workouts.map(\.id))
             let found = try await client.workouts(from: today.adding(-days), through: today,
-                                                  zone: zone, unit: profile.unit)
+                                                  zone: zone, unit: profile.unit) { sourceID in
+                let id = AppModel.importID(source: GarminSource.sourceName, sourceID: sourceID)
+                guard live.contains(id) else { return !((try? self.store.isDeleted(Workout.self, id: id)) ?? false) }
+                return (present[id] ?? []).allSatisfy { $0.estimated == true || $0.notes.hasPrefix("From Garmin totals") }
+            }
             // The watch does not record which side a set was done on, and a
             // one-sided injury says nothing about it: the watch may hold either side.
             return importWorkouts(found, source: GarminSource.sourceName, inferSide: false)

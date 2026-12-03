@@ -181,6 +181,11 @@ public final class Store {
         let body: String
     }
 
+    /// True when the record was here and has been deleted.
+    public func isDeleted<R: Record>(_ type: R.Type, id: String) throws -> Bool {
+        try row(kind: R.kind, id: id)?.deleted ?? false
+    }
+
     private func row(kind: String, id: String) throws -> Row? {
         guard let r = try db.run("SELECT updated_at, deleted, body FROM record WHERE kind = ? AND id = ?",
                                  [.text(kind), .text(id)]).first,
@@ -225,6 +230,14 @@ public final class Store {
     }
 
     /// Saves many records as one change: all of them or none.
+    /// Deletes some sets and saves others as one change: all of it or none.
+    public func replaceSets(_ ids: [String], with sets: [WorkoutSet], at time: Date) throws {
+        try db.transaction {
+            for id in ids { try delete(WorkoutSet.self, id: id, at: time) }
+            for set in sets { try save(set) }
+        }
+    }
+
     public func saveAll<R: Record>(_ records: [R]) throws {
         try db.transaction { for record in records { try save(record) } }
     }
