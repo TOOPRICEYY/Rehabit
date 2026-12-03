@@ -1,6 +1,7 @@
 import Charts
 import RehabitCore
 import SwiftUI
+import UIKit
 
 /// A tissue on one side, as chosen on the body map.
 struct TissueSide: Identifiable, Hashable {
@@ -83,6 +84,21 @@ struct WeekStepper: View {
 
 // MARK: - A figure
 
+/// Where a figure sits in its view: points per figure unit, and the top left corner.
+struct FigureFrame {
+    let scale: CGFloat
+    let origin: CGPoint
+
+    /// The box around a path (on either half), in view points.
+    func rect(of path: BodyPath, mirrored: Bool) -> CGRect {
+        let box = path.bounds
+        let minX = mirrored ? BodyMap.size.width - box.maxX : box.minX
+        let s = Double(scale)
+        return CGRect(x: Double(origin.x) + minX * s, y: Double(origin.y) + box.minY * s,
+                      width: (box.maxX - box.minX) * s, height: (box.maxY - box.minY) * s)
+    }
+}
+
 struct FigureView: View {
     @Environment(AppModel.self) private var model
     let view: BodyView
@@ -98,14 +114,18 @@ struct FigureView: View {
                 .foregroundStyle(.secondary)
             GeometryReader { geometry in
                 let scale = min(geometry.size.width / BodyMap.size.width, geometry.size.height / BodyMap.size.height)
-                let origin = CGPoint(x: (geometry.size.width - BodyMap.size.width * scale) / 2, y: 0)
+                let frame = FigureFrame(scale: scale,
+                                        origin: CGPoint(x: (geometry.size.width - BodyMap.size.width * scale) / 2, y: 0))
+                let regions = BodyMap.regions(view)
                 ZStack(alignment: .topLeading) {
-                    silhouette(scale: scale, origin: origin)
-                    ForEach(Array(BodyMap.regions(view).enumerated()), id: \.offset) { _, region in
-                        regionView(region, viewerLeft: true, scale: scale, origin: origin)
-                        regionView(region, viewerLeft: false, scale: scale, origin: origin)
+                    backdrop(frame)
+                    // Tendons come last in the list, so their larger tap targets sit on top.
+                    ForEach(Array(regions.enumerated()), id: \.offset) { _, region in
+                        regionView(region, viewerLeft: true, frame: frame)
+                        regionView(region, viewerLeft: false, frame: frame)
                     }
-                    sideMarks(scale: scale, origin: origin)
+                    injuryMarks(regions, frame: frame)
+                    sideMarks(frame)
                 }
             }
             .aspectRatio(BodyMap.size.width / BodyMap.size.height, contentMode: .fit)
@@ -115,58 +135,94 @@ struct FigureView: View {
         .accessibilityLabel(view == .front ? "Front of the body" : "Back of the body")
     }
 
-    private func silhouette(scale: CGFloat, origin: CGPoint) -> some View {
-        let shapes = BodyMap.centre + BodyMap.half + BodyMap.half.map(\.mirrored)
-        return ZStack(alignment: .topLeading) {
-            ForEach(Array(shapes.enumerated()), id: \.offset) { _, shape in
-                EllipsePath(shape: shape, scale: scale, origin: origin)
-                    .fill(Color(.tertiarySystemFill))
+    /// The body itself, and the lines that finish the drawing where no tissue is mapped.
+    private func backdrop(_ frame: FigureFrame) -> some View {
+        ZStack(alignment: .topLeading) {
+            FigureShape(path: BodyMap.silhouette, frame: frame).fill(FigureColor.body)
+            ForEach(Array(BodyMap.details(view).enumerated()), id: \.offset) { _, detail in
+                ForEach([false, true], id: \.self) { mirrored in
+                    let shape = FigureShape(path: detail.path, mirrored: mirrored, frame: frame)
+                    if detail.isFilled {
+                        shape.fill(FigureColor.detail)
+                    } else {
+                        shape.stroke(FigureColor.line, style: StrokeStyle(lineWidth: 1, lineCap: .round))
+                    }
+                }
             }
         }
         .accessibilityHidden(true)
     }
 
-    @ViewBuilder
-    private func regionView(_ region: BodyRegion, viewerLeft: Bool, scale: CGFloat, origin: CGPoint) -> some View {
+    private func regionView(_ region: BodyRegion, viewerLeft: Bool, frame: FigureFrame) -> some View {
         let side = view.side(onViewerLeft: viewerLeft)
-        let shape = EllipsePath(shape: viewerLeft ? region.shape : region.shape.mirrored, scale: scale, origin: origin)
+        // The view is the size of what a tap lands on, so VoiceOver frames the muscle and not the whole figure.
+        let box = frame.rect(of: region.hit, mirrored: !viewerLeft)
+        let local = FigureFrame(scale: frame.scale, origin: CGPoint(x: frame.origin.x - box.minX, y: frame.origin.y - box.minY))
+        let shape = FigureShape(path: region.outline, mirrored: !viewerLeft, frame: local)
         let week = load.week(region.tissue, side: side)
         let level = HeatLevel(week, reading: reading, maxWeek: load.maxWeek)
         let hurt = load.isInjured(region.tissue, side: side)
-        ZStack {
+        return ZStack(alignment: .topLeading) {
             switch level {
             case .empty:
-                shape.fill(Color(.systemBackground).opacity(0.6))
+                shape.fill(FigureColor.panel)
             case .unknown:
                 // Loaded, with too short a record for a usual week: plain grey, not the "new" hatch.
                 shape.fill(HeatColor.loadedFill)
             case .new:
                 shape.fill(HeatColor.newFill)
-                Stripes().stroke(HeatColor.newStripe, lineWidth: 1.2).clipShape(shape)
+                Stripes().stroke(HeatColor.newStripe, lineWidth: 1).clipShape(shape)
             case .value(let v):
                 shape.fill(HeatColor.color(v, reading: reading))
             }
-            shape.stroke(hurt ? Palette.injury : Color.secondary.opacity(region.isTendon ? 0.9 : 0.45),
-                         style: StrokeStyle(lineWidth: hurt ? 2.2 : (region.isTendon ? 1.2 : 0.8),
-                                            dash: hurt ? [3, 2] : []))
+            // The parts of a muscle, drawn as breaks in its colour.
+            ForEach(Array(region.creases.enumerated()), id: \.offset) { _, crease in
+                FigureShape(path: crease, mirrored: !viewerLeft, frame: local)
+                    .stroke(FigureColor.body, lineWidth: max(0.5, 0.9 * frame.scale))
+                    .clipShape(shape)
+            }
+            if region.isTendon {
+                shape.stroke(FigureColor.tendonLine, lineWidth: 1)
+            }
         }
-        .contentShape(shape)
+        .frame(width: box.width, height: box.height, alignment: .topLeading)
+        .contentShape(FigureShape(path: region.hit, mirrored: !viewerLeft, frame: local))
         .onTapGesture { onSelect(TissueSide(tissue: region.tissue, side: side)) }
         .accessibilityElement()
         .accessibilityLabel(label(region.tissue, side: side, injured: hurt))
         .accessibilityValue(value(week))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { onSelect(TissueSide(tissue: region.tissue, side: side)) }
+        .offset(x: box.minX, y: box.minY)
+    }
+
+    /// The injured outline, over every fill so a neighbour never covers half of it.
+    private func injuryMarks(_ regions: [BodyRegion], frame: FigureFrame) -> some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(Array(regions.enumerated()), id: \.offset) { _, region in
+                ForEach([true, false], id: \.self) { viewerLeft in
+                    if load.isInjured(region.tissue, side: view.side(onViewerLeft: viewerLeft)) {
+                        let shape = FigureShape(path: region.outline, mirrored: !viewerLeft, frame: frame)
+                        shape.stroke(Color(.systemGroupedBackground), style: StrokeStyle(lineWidth: 3.4, lineJoin: .round))
+                        shape.stroke(Palette.injury, style: StrokeStyle(lineWidth: 2, lineJoin: .round, dash: [3.6, 2.2]))
+                    }
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     /// L and R printed on each figure, on the half that side is drawn on.
-    private func sideMarks(scale: CGFloat, origin: CGPoint) -> some View {
+    private func sideMarks(_ frame: FigureFrame) -> some View {
         ForEach([true, false], id: \.self) { viewerLeft in
             Text(view.side(onViewerLeft: viewerLeft) == .left ? "L" : "R")
-                .font(.caption2.weight(.heavy))
+                .font(.caption2.weight(.bold))
+                .fontDesign(.rounded)
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .foregroundStyle(.secondary)
-                .position(x: origin.x + (viewerLeft ? 14 : BodyMap.size.width - 14) * scale, y: 30 * scale)
+                .position(x: frame.origin.x + CGFloat(viewerLeft ? 16 : BodyMap.size.width - 16) * frame.scale, y: 30 * frame.scale)
+                .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
     }
@@ -184,18 +240,27 @@ struct FigureView: View {
     }
 }
 
-/// An ellipse from the body map, in view points.
-struct EllipsePath: Shape {
-    let shape: BodyShape
-    let scale: CGFloat
-    let origin: CGPoint
+/// A path from the body map, in view points; `mirrored` draws it on the other half.
+struct FigureShape: Shape {
+    let path: BodyPath
+    var mirrored = false
+    let frame: FigureFrame
 
     func path(in _: CGRect) -> Path {
-        let w = shape.width * scale, h = shape.height * scale
-        let ellipse = Path(ellipseIn: CGRect(x: -w / 2, y: -h / 2, width: w, height: h))
-        let transform = CGAffineTransform(rotationAngle: shape.rotation * .pi / 180)
-            .concatenating(CGAffineTransform(translationX: origin.x + shape.x * scale, y: origin.y + shape.y * scale))
-        return ellipse.applying(transform)
+        let s = Double(frame.scale), x0 = Double(frame.origin.x), y0 = Double(frame.origin.y)
+        func point(_ p: BodyPoint) -> CGPoint {
+            CGPoint(x: x0 + (mirrored ? BodyMap.size.width - p.x : p.x) * s, y: y0 + p.y * s)
+        }
+        var out = Path()
+        for element in path.elements {
+            switch element {
+            case .move(let p): out.move(to: point(p))
+            case .line(let p): out.addLine(to: point(p))
+            case .curve(let p, let c1, let c2): out.addCurve(to: point(p), control1: point(c1), control2: point(c2))
+            case .close: out.closeSubpath()
+            }
+        }
+        return out
     }
 }
 
@@ -203,7 +268,7 @@ struct EllipsePath: Shape {
 struct Stripes: Shape {
     func path(in rect: CGRect) -> Path {
         var p = Path()
-        let gap: CGFloat = 4.5
+        let gap: CGFloat = 3.2
         var x = rect.minX - rect.height
         while x < rect.maxX {
             p.move(to: CGPoint(x: x, y: rect.maxY))
@@ -216,25 +281,64 @@ struct Stripes: Shape {
 
 // MARK: - Colour
 
+/// A colour as red, green and blue from 0 to 255, so two can be mixed.
+struct RGB: Sendable {
+    let r: Double, g: Double, b: Double
+    init(_ r: Double, _ g: Double, _ b: Double) { self.r = r; self.g = g; self.b = b }
+
+    func mixed(with other: RGB, _ k: Double) -> RGB {
+        RGB(r + (other.r - r) * k, g + (other.g - g) * k, b + (other.b - b) * k)
+    }
+    var uiColor: UIColor { UIColor(red: r / 255, green: g / 255, blue: b / 255, alpha: 1) }
+
+    /// One colour in light mode and another in dark.
+    static func dynamic(light: RGB, dark: RGB) -> Color {
+        Color(uiColor: UIColor(dynamicProvider: { $0.userInterfaceStyle == .dark ? dark.uiColor : light.uiColor }))
+    }
+}
+
+/// The figure's own greys. Solid, so the gaps between muscles and the lines
+/// inside them are exactly the body's colour.
+enum FigureColor {
+    static let bodyRGB = (light: RGB(210, 213, 221), dark: RGB(48, 49, 55))
+    static let panelRGB = (light: RGB(252, 252, 254), dark: RGB(67, 68, 75))
+    /// The silhouette: head, hands, feet and the gaps between muscles.
+    static let body = RGB.dynamic(light: bodyRGB.light, dark: bodyRGB.dark)
+    /// A muscle with no load: a lighter panel, so an empty body still reads as a finished drawing.
+    static let panel = RGB.dynamic(light: panelRGB.light, dark: panelRGB.dark)
+    /// Shapes and lines with no tissue behind them (kneecap, shin, collarbone): barely off the body's colour.
+    static let detail = RGB.dynamic(light: RGB(222, 225, 231), dark: RGB(57, 58, 64))
+    static let line = RGB.dynamic(light: RGB(191, 195, 205), dark: RGB(74, 75, 83))
+    static let tendonLine = RGB.dynamic(light: RGB(145, 151, 163), dark: RGB(124, 126, 136))
+}
+
 enum HeatColor {
-    static let low = (r: 0.16, g: 0.45, b: 0.86)       // blue: under usual
-    static let mid = (r: 0.80, g: 0.80, b: 0.82)       // neutral grey: usual
-    static let high = (r: 0.96, g: 0.52, b: 0.10)      // orange: over usual
+    /// Versus usual, in five stops half a step apart: blue under usual, grey
+    /// at usual, orange over. The grey is darker than an empty panel in light
+    /// mode and lighter in dark, so "about usual" never reads as "no load".
+    static let scale = (
+        light: [RGB(41, 115, 219), RGB(118, 160, 226), RGB(188, 192, 201), RGB(240, 174, 104), RGB(240, 124, 20)],
+        dark: [RGB(56, 130, 235), RGB(92, 134, 200), RGB(128, 131, 141), RGB(206, 142, 84), RGB(250, 136, 30)])
+    /// This week: one hue, faint to strong.
+    static let week = (light: RGB(0, 153, 173), dark: RGB(20, 178, 198))
     /// Loaded with nothing to compare with: a neutral grey hatch (purple means injury).
-    static let newFill = Color.gray.opacity(0.15)
-    static let newStripe = Color.gray.opacity(0.85)
+    static let newFill = FigureColor.panel
+    static let newStripe = RGB.dynamic(light: RGB(142, 142, 147), dark: RGB(154, 154, 160))
     /// Loaded, with no usual week to compare with yet.
-    static let loadedFill = Color.secondary.opacity(0.45)
+    static let loadedFill = RGB.dynamic(light: RGB(180, 184, 193), dark: RGB(110, 112, 121))
 
     static func color(_ value: Double, reading: HeatReading) -> Color {
         switch reading {
         case .thisWeek:
-            // One hue, faint to strong. Even the lightest load stays visible.
-            return Color(red: 0.0, green: 0.6, blue: 0.68).opacity(0.3 + 0.7 * max(0, min(1, value)))
+            // Even the lightest load stays visible against an empty panel.
+            let k = 0.25 + 0.75 * max(0, min(1, value))
+            return RGB.dynamic(light: FigureColor.panelRGB.light.mixed(with: week.light, k),
+                               dark: FigureColor.panelRGB.dark.mixed(with: week.dark, k))
         case .versusUsual:
-            let t = max(-1, min(1, value))
-            let to = t < 0 ? low : high, k = abs(t)
-            return Color(red: mid.r + (to.r - mid.r) * k, green: mid.g + (to.g - mid.g) * k, blue: mid.b + (to.b - mid.b) * k)
+            let x = (max(-1, min(1, value)) + 1) * 2
+            let i = min(3, Int(x)), k = x - Double(i)
+            return RGB.dynamic(light: scale.light[i].mixed(with: scale.light[i + 1], k),
+                               dark: scale.dark[i].mixed(with: scale.dark[i + 1], k))
         }
     }
 }
@@ -293,14 +397,15 @@ struct HeatLegend: View {
 
     @ViewBuilder private var swatches: some View {
         swatch("none") {
-            Capsule().fill(Color(.systemBackground)).overlay(Capsule().stroke(Color.secondary.opacity(0.6), lineWidth: 1))
+            Capsule().fill(FigureColor.panel).overlay(Capsule().stroke(FigureColor.body, lineWidth: 1.5))
         }
         if reading == .versusUsual {
             if hasNew {
                 swatch("new") {
                     ZStack {
                         Capsule().fill(HeatColor.newFill)
-                        Stripes().stroke(HeatColor.newStripe, lineWidth: 1.2).clipShape(Capsule())
+                        Stripes().stroke(HeatColor.newStripe, lineWidth: 1).clipShape(Capsule())
+                        Capsule().stroke(FigureColor.body, lineWidth: 1.5)
                     }
                 }
             }
@@ -309,7 +414,7 @@ struct HeatLegend: View {
             }
         }
         swatch("injured") {
-            Capsule().stroke(Palette.injury, style: StrokeStyle(lineWidth: 2, dash: [3, 2]))
+            Capsule().stroke(Palette.injury, style: StrokeStyle(lineWidth: 2, dash: [3.6, 2.2]))
         }
     }
 
