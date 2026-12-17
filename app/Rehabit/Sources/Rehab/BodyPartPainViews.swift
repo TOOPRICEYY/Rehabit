@@ -137,10 +137,15 @@ struct BodyPartPainView: View {
         List {
             Section {
                 Button { logging = true } label: {
-                    Label("Log pain", systemImage: "waveform.path.ecg").frame(maxWidth: .infinity)
+                    // In a list the icon takes the accent colour unless told otherwise.
+                    Label { Text("Log pain") } icon: {
+                        Image(systemName: "waveform.path.ecg").foregroundStyle(.white)
+                    }
+                    .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Palette.injury)
+                .controlSize(.large)
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
             }
