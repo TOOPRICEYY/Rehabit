@@ -374,3 +374,20 @@ def test_app_dips_with_no_body_weight_are_counted_as_the_phone_counts_them(con, 
     doses = [r[0] for r in con.execute("SELECT dose FROM tissue_load_day WHERE tissue_id = 'triceps'"
                                        " AND side = 'left' AND dose > 0 ORDER BY day")]
     assert doses == pytest.approx([10.0, 10.0])
+
+
+def test_app_export_keeps_body_part_pain(con, profile, tmp_path):
+    """Pain logged for a body part with no injury arrives with its tissue and side."""
+    from rehabit.importers import app
+    checks = [{"id": "B1", "injuryID": "body:hamstrings:left", "tissue": "hamstrings", "side": "left",
+               "moment": "flare", "dueAt": "2026-11-12T15:00:00.000Z", "dueDay": "2026-11-12",
+               "answeredAt": "2026-11-12T15:00:00.000Z", "pain": 3.0, "notes": "",
+               "updatedAt": "2026-11-12T15:00:00.000Z"},
+              {"id": "B2", "injuryID": "body:x:up", "tissue": 4, "side": "up", "moment": "baseline",
+               "dueAt": "2026-11-12T15:00:00.000Z", "dueDay": "2026-11-12", "notes": "",
+               "updatedAt": "2026-11-12T15:00:00.000Z"}]
+    app.import_export(con, _app_export(tmp_path, painChecks=checks), profile)
+    row = dict(con.execute("SELECT * FROM pain_check WHERE id = 'app:B1'").fetchone())
+    assert (row["injury_id"], row["tissue"], row["side"], row["pain"]) == ("app:body:hamstrings:left", "hamstrings", "left", 3.0)
+    odd = dict(con.execute("SELECT * FROM pain_check WHERE id = 'app:B2'").fetchone())
+    assert odd["tissue"] is None and odd["side"] is None

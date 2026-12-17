@@ -32,6 +32,8 @@ ADDED_COLUMNS = (
     ("set_entry", "avg_hr", "REAL"),
     ("set_entry", "duration_seconds", "REAL"),  # from starting the set to finishing it
     ("set_entry", "rest_after_seconds", "REAL"),
+    ("pain_check", "tissue", "TEXT"),     # a body part with no injury: the tissue the reading is about
+    ("pain_check", "side", "TEXT"),       # and its side; injury_id then holds "app:body:<tissue>:<side>"
 )
 
 

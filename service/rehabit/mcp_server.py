@@ -142,7 +142,9 @@ class Tools:
     def get_pain_checks(self, start_day: str, end_day: str, injury_id: str | None = None,
                         answered_only: bool = False) -> list[dict]:
         """Pain readings asked for after sessions and as daily baselines, by due day.
-        `pain` is null for a check that was never answered: missing, not zero."""
+        `pain` is null for a check that was never answered: missing, not zero.
+        Rows with `tissue` and `side` set are pain logged for a body part with no
+        injury; their injury_id is "app:body:<tissue>:<side>" and names no injury."""
         sql = "SELECT * FROM pain_check WHERE day BETWEEN ? AND ?"
         params: list[Any] = [start_day, end_day]
         if injury_id:

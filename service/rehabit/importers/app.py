@@ -246,11 +246,13 @@ def import_export(con: sqlite3.Connection, path: str | Path, profile: Profile) -
     for c in raw.get("painChecks", []):
         con.execute(
             "INSERT OR REPLACE INTO pain_check(id, injury_id, session_id, moment, due_at, day,"
-            " answered_at, pain, pain_type, notes, source) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            " answered_at, pain, pain_type, notes, source, tissue, side) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
             ("app:" + c["id"], "app:" + c["injuryID"],
              "app:" + c["workoutID"] if c.get("workoutID") else None, c["moment"],
              _local(c["dueAt"]), c["dueDay"], _local(c.get("answeredAt")), _number(c.get("pain"), 0, 10),
-             c.get("painType"), c.get("notes") or None, SOURCE))
+             c.get("painType"), c.get("notes") or None, SOURCE,
+             c.get("tissue") if isinstance(c.get("tissue"), str) else None,
+             c.get("side") if c.get("side") in ("left", "right", "both") else None))
         counts["pain_checks"] += 1
 
     for m in raw.get("dailyMetrics", []):
