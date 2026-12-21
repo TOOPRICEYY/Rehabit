@@ -44,7 +44,7 @@ final class CheckInRegression2Tests: XCTestCase {
             m.update(w)
         }
         let open = m.checks.filter(\.isOpen)
-        XCTAssertEqual(open.map(\.moment), [.afterSession, .nextMorning, .hours24, .hours48])
+        XCTAssertEqual(open.map(\.moment), [.afterSession, .nextMorning])
         XCTAssertNil(m.lastError)
     }
 
@@ -108,7 +108,7 @@ final class CheckInRegression2Tests: XCTestCase {
         let m = try model()
         m.save(Injury(label: "Knees", side: .both, onset: Day("2026-05-01")!, tissues: ["quads"]))
         session(m, side: .left)
-        XCTAssertEqual(m.checks.count, 4)
+        XCTAssertEqual(m.checks.count, 2)
     }
 
     // Pain outside range / NaN in the batch answer: NaN silently dropped, no error.

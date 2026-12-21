@@ -122,7 +122,7 @@ struct RatioBar: View {
 /// The ideas the app needs to explain, each in one place behind an (i).
 enum Explanation: String, Identifiable {
     case effectiveReps, usualWeek, limits, activityLoad, sameAsLast, stepWeighting, weightMoved, recoveryRange
-    case sessionLoad
+    case sessionLoad, painAndLoad
     var id: String { rawValue }
 
     var title: String {
@@ -136,6 +136,7 @@ enum Explanation: String, Identifiable {
         case .weightMoved: "Weight moved"
         case .recoveryRange: "Your usual range"
         case .sessionLoad: "Session load"
+        case .painAndLoad: "Pain and load"
         }
     }
 
@@ -144,7 +145,7 @@ enum Explanation: String, Identifiable {
         case .effectiveReps:
             "One rep at your usual weight for that exercise counts as one. Heavier counts more (by the square of the ratio), lighter less. A 5-second hold counts as one rep. Both sides of a two-sided set count in full toward each side."
         case .usualWeek:
-            "This week is the last 7 days. Usual is the 28 days before, as a weekly rate. A ratio of 1.0× means a usual week."
+            "This week is the last 7 days. Usual is the 28 days before, as a weekly rate. A ratio of 1.0× means a usual week. It describes the week and does not warn of anything: weeks well above the usual one are common, and most pass without trouble."
         case .limits:
             "Limits come from you or your therapist. Each session that loads the injury is checked against them: the most pain during sets, and how soon pain settled back to its level before the session."
         case .activityLoad:
@@ -157,6 +158,8 @@ enum Explanation: String, Identifiable {
             "Load × reps of the sets that load the injury, in your unit, the same on both sides. A 5-second hold counts as a rep; a load shared by both sides counts half for each."
         case .recoveryRange:
             "Each line is the last five weeks. The band is your usual range: the middle 80 percent of the 28 days before this week. A reading is marked when this week's average is outside it. It describes; it does not say whether to train."
+        case .painAndLoad:
+            "Each site has its pain above and its own load below, on the same days. They are together so the dates can be compared, and that is all: one site whose pain rises with its load may be chance, so look at every site before reading anything into one."
         case .sessionLoad:
             "How hard each session felt (0 to 10) times its minutes, added up over the week. Only sessions given an effort count, so it is shown once at least half of them have one."
         }

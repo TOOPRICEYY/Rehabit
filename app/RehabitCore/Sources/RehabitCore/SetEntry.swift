@@ -489,7 +489,7 @@ extension AppModel {
             number += 1
             for set in round.members {
                 for item in advice(for: set) {
-                    if item.kind == .intensityJump || item.kind == .layoff {
+                    if item.kind == .intensityJump || item.kind == .layoff || item.kind == .firstTime {
                         let key = item.kind.rawValue + "|" + set.side.rawValue
                         if let held = perSet[key], held.advice.amount >= item.amount { continue }
                         if perSet[key] == nil { order.append(key) }
@@ -507,6 +507,96 @@ extension AppModel {
             return Advice(kind: held.advice.kind, detail: "\(which): \(text.prefix(1).lowercased() + text.dropFirst())",
                           amount: held.advice.amount)
         }
-        return named + rest
+        return named + painClimbs(in: block) + rest
+    }
+
+    /// Pain that has gone up over the working sets of an exercise today by a
+    /// point or more, once per side: the lowest set so far and the latest. It
+    /// says what was entered. Whether that ends the exercise is not the app's to say.
+    func painClimbs(in block: ExerciseBlock) -> [Advice] {
+        var bySide: [Side: [(number: Int, pain: Double)]] = [:], number = 0
+        for round in block.rounds where !round.isWarmup {
+            number += 1
+            for set in round.members { if let pain = set.pain { bySide[set.side, default: []].append((number, pain)) } }
+        }
+        return [Side.left, .right, .both].compactMap { side in
+            guard let read = bySide[side], let last = read.last,
+                  let low = read.dropLast().min(by: { $0.pain < $1.pain }), last.pain - low.pain >= 1 else { return nil }
+            func plain(_ value: Double) -> String { value == value.rounded() ? String(Int(value)) : String(value) }
+            let who = side == .both ? "Pain" : "\(side == .left ? "Left" : "Right"), pain"
+            return Advice(kind: .painClimb, detail: "\(who) went from \(plain(low.pain)) on set \(low.number) to \(plain(last.pain)) on set \(last.number)",
+                          amount: last.pain - low.pain)
+        }
+    }
+
+    /// For each side of an exercise in the workout: what its load is compared
+    /// with, and how far the heaviest working set entered so far is from it.
+    /// Said while the weight is still being chosen, for every exercise and
+    /// side, whatever the size of the step.
+    public func loadSteps(for block: ExerciseBlock) -> [LoadStepLine] {
+        let sets = block.rounds.filter { !$0.isWarmup }.flatMap(\.members)
+        let sides = [Side.left, .right, .both].filter { side in sets.contains { $0.side == side } }
+        let held = Dictionary(ledgerHistory().map { ($0.id, $0.set) }, uniquingKeysWith: { a, _ in a })
+        let mine = Set(sets.map(\.id))
+        let history = held.filter { !mine.contains($0.key) }.map(\.value)
+        return sides.compactMap { side in
+            let here = sets.filter { $0.side == side }
+            let candidates = here.map { (set: $0, ledger: ledger.ledgerSet($0, profile: profile(on: $0.workoutDay))) }
+            guard let top = candidates.max(by: { ($0.ledger.loadKg ?? 0) < ($1.ledger.loadKg ?? 0) }) else { return nil }
+            let reference = advisor.reference(for: top.ledger, history: history, injuries: injuries)
+            return LoadStepLine(side: side, reference: reference, topKg: top.ledger.loadKg.flatMap { $0 > 0 ? $0 : nil },
+                                unit: top.set.loadUnit, convention: top.set.convention,
+                                isStep: reference.isFirstSinceStrain
+                                    || reference.lastDone.map { top.ledger.day.days(since: $0) > ledger.settings.referenceWindowDays } ?? false
+                                    || (reference.kg.map { (top.ledger.loadKg ?? 0) > $0 * advisor.thresholds.intensityJump } ?? false),
+                                gapDays: reference.lastDone.map { top.ledger.day.days(since: $0) },
+                                window: ledger.settings.referenceWindowDays)
+        }
+    }
+}
+
+/// One side of an exercise against the load it is compared with.
+public struct LoadStepLine: Equatable, Sendable, Identifiable {
+    public let side: Side
+    public let reference: LoadReference
+    /// The heaviest working set entered so far.
+    public let topKg: Double?
+    public let unit: WeightUnit
+    public let convention: LoadConvention
+    /// New ground: a first time in 28 days or since a strain, or more than 10 percent above the reference.
+    public let isStep: Bool
+    public let gapDays: Int?
+    let window: Int
+    public var id: String { side.rawValue }
+
+    /// "Right. 28-day best 118 lb (Dec 4). Now 167 lb: 49 lb above it, 42%." Nil for an
+    /// exercise with nothing to compare with and no gap to tell of (its first time ever).
+    public var text: String? {
+        func plain(_ kg: Double) -> String {
+            let value = (kg / unit.kilograms * 10).rounded() / 10
+            return "\(value == value.rounded() ? String(Int(value)) : String(value)) \(unit.rawValue)"
+        }
+        // With body weight in the load, the whole of it is what was compared.
+        let whole = convention == .total || convention == .perHand ? "" : " with body weight"
+        var parts: [String] = []
+        if let best = reference.kg, let day = reference.day {
+            let name = reference.strain.map { "Best since \($0.label) (\($0.onset.readable))" } ?? "\(window)-day best"
+            parts.append("\(name): \(plain(best))\(whole), \(day.readable)")
+            if let top = topKg {
+                let share = Int(((top / best - 1) * 100).rounded())
+                if abs(top - best) < 0.05 { parts.append("The heaviest set here is the same") }
+                else { parts.append("The heaviest set here is \(plain(abs(top - best))) \(top > best ? "above" : "below") it (\(abs(share))%)") }
+            }
+        } else if let gap = gapDays, gap > window {
+            parts.append("First time in \(gap) days")
+        } else if reference.isFirstSinceStrain, let strain = reference.strain {
+            parts.append("First time since \(strain.label) (\(strain.onset.readable))")
+        } else if reference.lastDone != nil {
+            parts.append("No weight on record in the last \(window) days to compare with")
+        } else {
+            return nil
+        }
+        let who = side == .both ? "" : (side == .left ? "Left. " : "Right. ")
+        return who + parts.joined(separator: ". ") + "."
     }
 }

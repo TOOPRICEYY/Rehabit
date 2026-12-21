@@ -35,14 +35,15 @@ class Tools:
             "SELECT MAX(day) FROM session UNION ALL SELECT MAX(day) FROM daily_metric"
             " UNION ALL SELECT MAX(day) FROM flag") if r[0]), default=None)
         if not last:
-            return {"days": 14, "through": None, "rows_per_rule": {}, "statements": []}
+            return {"days": 14, "through": None, "rows_per_rule": {}, "statements": [], "new_ground": None}
         start = con.execute("SELECT date(?, '-13 day')", (last,)).fetchone()[0]
         return {"days": 14, "through": last, "rows_per_rule": digest.counts(con, start, last),
-                "statements": digest.statements(con, start, last)}
+                "statements": digest.statements(con, start, last), "new_ground": digest.new_ground(con, last)}
 
     def get_overview(self) -> dict[str, Any]:
         """Record span, known injuries, and what the load rules said in the 14 days up to the
-        last day anything was recorded (`through`): one statement for each rule and day, naming the tissues it covers."""
+        last day anything was recorded (`through`): one statement for each rule and day, naming the tissues it covers.
+        `new_ground` says how common steps in load are, which is why they are not warnings."""
         con = self._con()
         span = con.execute("SELECT MIN(day), MAX(day), COUNT(*) FROM session").fetchone()
         last = span[1]

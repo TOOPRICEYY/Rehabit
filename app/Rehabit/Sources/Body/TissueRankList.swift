@@ -33,12 +33,6 @@ struct RatioRow: View {
                 if building {
                     Text("Baseline still building").font(.footnote).foregroundStyle(.secondary)
                 } else {
-                    if let note = item.note {
-                        Image(systemName: note == .above ? "arrow.up" : "arrow.down")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(Palette.load(week.ratio))
-                            .accessibilityHidden(true)
-                    }
                     RatioBar(ratio: week.ratio)
                     Text(value)
                         .font(.subheadline.monospacedDigit())
@@ -62,8 +56,7 @@ struct RatioRow: View {
     private var spoken: String {
         let reps = "\(Int(week.week.rounded())) effective reps"
         if week.week <= 0 { return "no load this week" }
-        let own = item.note.map { ", \($0 == .above ? "above" : "below") its own usual range" } ?? ""
-        if let ratio = week.ratio { return "\(Format.ratio(ratio)) usual\(own), \(reps)" }
+        if let ratio = week.ratio { return "\(Format.ratio(ratio)) usual, \(reps)" }
         return week.isNew ? "new this week, \(reps)" : "\(reps), baseline still building"
     }
 }

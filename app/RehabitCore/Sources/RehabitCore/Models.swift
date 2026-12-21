@@ -157,6 +157,11 @@ public struct Workout: Record, Equatable {
     public var planned: Bool?
     /// How hard the whole session felt, 0 to 10 in half points. Nil when not asked or not said.
     public var effort: Double?
+    /// The pain the person expected the next morning, by injury, said before the
+    /// first set was done. Kept beside the reading that follows and never counted
+    /// as one: if pain follows what was expected more closely than what was
+    /// lifted, that says something the load alone cannot.
+    public var expectedPain: [String: Double]?
     /// For a session from a watch that was not strength training (a run, a
     /// ride, a walk): what kind it was and its totals. Such a session has no sets.
     public var activity: ActivitySummary?
@@ -211,6 +216,9 @@ public struct WorkoutSet: Record, Equatable {
     /// 0 to 10 in half points. Nil means not recorded, which is never the same as zero.
     public var pain: Double?
     public var painType: PainType?
+    /// The injury the pain was in, where the person said. Nil when not said: the
+    /// pain then stands for every injury the set loads.
+    public var painInjuryID: String?
     public var range: RangeOfMotion?
     public var isWarmup: Bool
     /// When the set was marked done. Nil for a set only planned so far, and

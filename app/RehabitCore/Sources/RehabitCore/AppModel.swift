@@ -107,7 +107,7 @@ public final class AppModel {
         reload()
     }
 
-    var schedule: PainSchedule { PainSchedule(zone: zone, morningHour: profile.morningHour) }
+    var schedule: PainSchedule { PainSchedule(zone: zone, morningHour: profile.morningHour, daily: profile.dailyCheckIn) }
     /// Changes the workout in progress (its supersets, the routine it came from) and saves it.
     func changeActive(_ change: (inout Workout) -> Void) {
         guard var workout = active else { return }
@@ -235,7 +235,7 @@ public final class AppModel {
         set.updatedAt = now()
         attempt { try store.save(set) }
         allSets.append(set)
-        if isActive { activeSets.append(set) } else { loadCache.pastEdits += 1 }
+        if isActive { activeSets.append(set) }
         history = nil; nameIndex = nil
         return set
     }
@@ -265,13 +265,11 @@ public final class AppModel {
         allSets[index] = set
         if let i = activeSets.firstIndex(where: { $0.id == set.id }) { activeSets[i] = set }
         if moved { activeSets.sort { $0.position < $1.position } }      // kept in the order shown
-        if set.workoutID != active?.id { loadCache.pastEdits += 1 }
         history = nil; nameIndex = nil
     }
 
     public func removeSet(id: String) {
         attempt { try store.delete(WorkoutSet.self, id: id, at: now()) }
-        if allSets.contains(where: { $0.id == id && $0.workoutID != active?.id }) { loadCache.pastEdits += 1 }
         allSets.removeAll { $0.id == id }
         activeSets.removeAll { $0.id == id }
         history = nil; nameIndex = nil
@@ -331,10 +329,7 @@ public final class AppModel {
     /// Statements about this set against the history: load jump, layoff, a tissue
     /// coming back from weeks of nothing, an injured tissue being loaded.
     public func advice(for set: WorkoutSet) -> [Advice] {
-        // Averages spread from a watch's totals are load, but no load to judge a jump from.
-        let estimates = Set(allSets.filter(\.isEstimate).map(\.id))
-        let others = ledgerHistory().filter { $0.id != set.id && !estimates.contains($0.id) }.map(\.set)
-        let step = loadStep(for: set.exercise, unit: set.loadUnit) * set.loadUnit.kilograms
+        let others = ledgerHistory().filter { $0.id != set.id }.map(\.set)
         // The sets of this exercise and side already done in the same workout.
         let live = set.workoutID == active?.id
         let today = allSets.filter { $0.workoutID == set.workoutID && $0.id != set.id && $0.position < set.position
@@ -342,7 +337,7 @@ public final class AppModel {
             && !$0.isEstimate }
             .compactMap { ledger.ledgerSet($0, profile: profile(on: $0.workoutDay)).loadKg }.max()
         return advisor.advice(for: ledger.ledgerSet(set, profile: profile(on: set.workoutDay)), history: others,
-                              injuries: injuries, stepKg: step, earlierTodayKg: today)
+                              injuries: injuries, earlierTodayKg: today)
     }
 
     /// Ends the workout and schedules pain checks for each injury it loaded.
@@ -527,12 +522,21 @@ public final class AppModel {
         answer([(check: check, pain: clean, type: type, notes: notes)])
     }
 
-    /// Records a baseline reading for an injury with no session attached.
+    /// Records the injury's usual level now, outside any schedule. With a morning
+    /// question about it open now, or due within a few hours, this is its answer:
+    /// the two would be one reading, and the question is about the session.
     public func logBaseline(injury: Injury, pain: Double, type: PainType? = nil, notes: String = "") {
         guard AppModel.cleanPain(pain) != nil else {
             lastError = "That pain value is not a number."
             return
         }
+        let time = now()
+        let morning = checks.filter { check in
+            check.injuryID == injury.id && check.isOpen && check.moment == .nextMorning
+                && check.dueAt.timeIntervalSince(time) < PainSchedule.sameReading
+                && time.timeIntervalSince(check.dueAt) <= AppModel.window(.nextMorning)
+        }.max { $0.dueAt < $1.dueAt }
+        if let morning { return answer(morning, pain: pain, type: type, notes: notes) }
         let check = PainCheck(injuryID: injury.id, workoutID: nil, moment: .baseline, dueAt: now(), zone: zone,
                               updatedAt: now())
         attempt { try store.save(check) }

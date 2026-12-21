@@ -51,6 +51,16 @@ extension RoundRow {
                     Label("Range of motion", systemImage: "arrow.up.and.down.and.arrow.left.and.right")
                 }
                 .pickerStyle(.menu)
+                let sites = model.painSites(for: set)
+                if (model.activeSets.first { $0.id == set.id } ?? set).pain != nil && sites.count > 1 {
+                    Picker(selection: field(set, \.painInjuryID)) {
+                        Text("Any of these").tag(String?.none)
+                        ForEach(sites) { Text($0.label).tag(String?.some($0.id)) }
+                    } label: {
+                        Label("Pain is in", systemImage: "scope")
+                    }
+                    .pickerStyle(.menu)
+                }
                 Button {
                     noteText = set.notes
                     noteFor = set

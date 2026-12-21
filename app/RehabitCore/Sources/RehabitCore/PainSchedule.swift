@@ -1,16 +1,25 @@
 import Foundation
 
-/// When to ask about pain after a session. Pain from loading a healing tissue
-/// often peaks hours later or the next morning, so one reading at the gym
-/// misses the part that says whether the load was tolerated.
+/// When to ask about pain after a session: as it ends, and the next morning.
+/// Pain from loading a healing tissue often peaks hours later, so one reading at
+/// the gym misses the part that says whether the load was tolerated; the next
+/// morning, at the same hour every time, is the one that compares across sessions.
+/// Questions that evening, 24 and 48 hours later were asked too, and on a real
+/// record they mostly went unanswered and pushed the morning's off the list. The
+/// daily question now carries the days after. Two are still asked where nothing
+/// else would answer them: at the time a plan says pain should have settled, and
+/// two days on when the daily question is off.
 public struct PainSchedule: Sendable {
-    public var eveningHoursAfter = 6.0
     public var morningHour = 8
-    /// Evening checks are not asked later than this local hour; the morning check covers it.
+    /// No question is asked from this local hour on.
     public var latestEveningHour = 22
     public var zone: TimeZone
+    /// Whether every morning has a question of its own.
+    public var daily: Bool
 
-    public init(zone: TimeZone = .current, morningHour: Int = 8) { self.zone = zone; self.morningHour = morningHour }
+    public init(zone: TimeZone = .current, morningHour: Int = 8, daily: Bool = true) {
+        self.zone = zone; self.morningHour = morningHour; self.daily = daily
+    }
 
     /// Two questions about one injury closer together than this are one reading.
     public static let sameReading: TimeInterval = 4 * 3600
@@ -61,19 +70,13 @@ public struct PainSchedule: Sendable {
         }
         var out = [check(.afterSession, end)]
         // A session that ends after midnight but before the morning hour belongs
-        // to the night before: "the next morning" is the morning now coming, and
-        // there is no evening left to ask about.
+        // to the night before: "the next morning" is the morning now coming.
         let endsInSmallHours = calendar.component(.hour, from: end) < morningHour
-        let evening = end.addingTimeInterval(eveningHoursAfter * 3600)
-        if !endsInSmallHours, calendar.isDate(evening, inSameDayAs: end),
-           calendar.component(.hour, from: evening) < latestEveningHour {
-            out.append(check(.evening, evening))
-        }
         let morningDay = endsInSmallHours ? calendar.startOfDay(for: end)
             : calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: end))!
         // Two questions about one injury close together are one reading. The
         // earlier is kept: "right after" over a morning minutes later, and the
-        // morning (the same hour after every session) over "24 hours after".
+        // morning (the same hour after every session) over a later question.
         func add(_ moment: PainCheckMoment, _ due: Date) {
             if out.contains(where: { abs($0.dueAt.timeIntervalSince(due)) < PainSchedule.sameReading }) { return }
             out.append(check(moment, due))
@@ -81,8 +84,12 @@ public struct PainSchedule: Sendable {
         if let morning = calendar.date(bySettingHour: morningHour, minute: 0, second: 0, of: morningDay) {
             add(.nextMorning, morning)
         }
-        add(.hours24, waking(end.addingTimeInterval(24 * 3600), calendar))
-        add(.hours48, waking(end.addingTimeInterval(48 * 3600), calendar))
+        // The plan's own time to settle, where the next morning comes before it.
+        if let limit = injury.plan?.rule?.settleHours, let morning = out.first(where: { $0.moment == .nextMorning }),
+           end.addingTimeInterval(limit * 3600) > morning.dueAt {
+            add(limit <= 36 ? .hours24 : .hours48, waking(end.addingTimeInterval(limit * 3600), calendar))
+        }
+        if !daily { add(.hours48, waking(end.addingTimeInterval(48 * 3600), calendar)) }
         return out
     }
 }

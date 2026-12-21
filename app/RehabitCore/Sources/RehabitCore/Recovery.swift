@@ -106,10 +106,4 @@ extension AppModel {
         }
         return out
     }
-
-    /// This week's load on each injured tissue and side against its usual week.
-    public func injuredTissueWeeks() -> [TissueWeek] {
-        let injured = injuredTissueSides
-        return tissueWeeks().filter { injured[$0.tissue.id]?.contains($0.side) ?? false }
-    }
 }

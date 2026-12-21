@@ -78,7 +78,7 @@ final class InjuryReportTests: XCTestCase {
         XCTAssertEqual(report.exercises.first?.maxPain, 2)
         XCTAssertEqual(report.weeklyLoad.count, 2); XCTAssertEqual(report.weeklyLoad.reduce(0, +), 25.625, accuracy: 0.001)
         XCTAssertEqual(report.symmetry.first?.ratio ?? 0, 25.0 / 60.0, accuracy: 0.001)
-        XCTAssertNil(report.recentPain)                                     // nothing answered since Nov 4 morning
+        XCTAssertEqual(report.recentPain, 1)                                // the morning of Nov 4, answered late that day
         XCTAssertEqual(report.earlierPain ?? 0, 2, accuracy: 0.001)         // mornings of Nov 2 (1) and Nov 3 (3)
 
         let text = m.reportText(for: quad, days: 14)

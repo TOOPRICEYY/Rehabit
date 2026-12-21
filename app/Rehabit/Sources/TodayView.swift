@@ -263,8 +263,8 @@ struct TodayPlanCard: View {
 
 // MARK: - Watch
 
-/// Only what is outside its own usual: tissues (injured ones always) and
-/// recovery readings. Describes; gives no verdict.
+/// The week of each injured tissue against a usual one, and recovery readings
+/// outside their own usual range. Describes; gives no verdict.
 struct WatchCard: View {
     let lines: [TissueLine]
     let recovery: [RecoveryReading]
@@ -274,13 +274,13 @@ struct WatchCard: View {
         if hasLoad || !recovery.isEmpty {
             DashboardCard(eyebrow: "Load and recovery", systemImage: "chart.bar.xaxis", accessory: { InfoButton(topic: .usualWeek) }) {
                 if lines.isEmpty && recovery.isEmpty {
-                    Text("Within your usual").font(.subheadline).foregroundStyle(.secondary)
+                    Text("Recovery within your usual").font(.subheadline).foregroundStyle(.secondary)
                 }
                 ForEach(lines.prefix(5)) { line in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Image(systemName: line.isInjured ? "bandage.fill" : line.reading == .below ? "arrow.down.right" : "arrow.up.right")
+                        Image(systemName: "bandage.fill")
                             .font(.caption)
-                            .foregroundStyle(line.isInjured ? Palette.injury : Palette.load(line.reading == .below ? 0.5 : 1.6))
+                            .foregroundStyle(Palette.injury)
                             .accessibilityHidden(true)
                         Text(line.sentence).font(.subheadline).fixedSize(horizontal: false, vertical: true)
                     }

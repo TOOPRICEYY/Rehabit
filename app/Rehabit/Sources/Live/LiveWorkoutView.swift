@@ -35,6 +35,7 @@ struct ActiveWorkoutView: View {
                         .font(.headline)
                         .onChange(of: title) { _, name in model.renameActive(name) }
                 }
+                ExpectedPainSection()
                 let blocks = model.activeBlocks
                 ForEach(Array(blocks.enumerated()), id: \.element.id) { index, block in
                     ExerciseCard(block: block, isFirst: index == 0, isLast: index == blocks.count - 1) {

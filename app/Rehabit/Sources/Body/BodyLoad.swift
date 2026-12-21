@@ -14,8 +14,6 @@ struct BodyLoad {
     let end: Day
     private let byID: [String: TissueWeek]
     let setsByRegion: [(region: String, sets: Int)]
-    /// For the week ending today: tissues outside their own usual range.
-    private let notes: [String: TissueWeekNote.Reading]
 
     init(model: AppModel, weeksAgo: Int) {
         weeks = model.tissueWeeks(weeksAgo: weeksAgo)
@@ -25,9 +23,6 @@ struct BodyLoad {
         var byID: [String: TissueWeek] = [:]
         for week in weeks { byID[week.id] = week }
         self.byID = byID
-        var notes: [String: TissueWeekNote.Reading] = [:]
-        if weeksAgo == 0 { for note in model.notableTissueWeeks() { notes[note.id] = note.reading } }
-        self.notes = notes
         // Working sets per region, for lifters: "Thigh 22 · Hip 14".
         setsByRegion = model.weekSummary(weeksAgo: weeksAgo).setsByRegion
             .filter { $0.value > 0 }.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.map { ($0.key, $0.value) }
@@ -40,8 +35,6 @@ struct BodyLoad {
     func week(_ tissue: String, side: Side) -> TissueWeek? {
         byID[tissue + "|" + side.rawValue] ?? byID[tissue + "|" + Side.both.rawValue]
     }
-
-    func note(_ week: TissueWeek) -> TissueWeekNote.Reading? { notes[week.id] }
 
     func isInjured(_ tissue: String, side: Side) -> Bool { injured[tissue]?.contains(side) == true }
 
@@ -66,10 +59,9 @@ struct BodyLoad {
                !pair.contains(where: { isInjured($0.tissue.id, side: $0.side) }),
                Self.close(week.week, other.week), Self.close(week.ratio, other.ratio) {
                 done.insert(week.tissue.id)
-                out.append(TissueRankItem(week: week, both: true, injured: false, note: note(week) ?? note(other)))
+                out.append(TissueRankItem(week: week, both: true, injured: false))
             } else {
-                out.append(TissueRankItem(week: week, both: false, injured: isInjured(week.tissue.id, side: week.side),
-                                          note: note(week)))
+                out.append(TissueRankItem(week: week, both: false, injured: isInjured(week.tissue.id, side: week.side)))
             }
         }
         return out
@@ -136,7 +128,6 @@ struct TissueRankItem: Identifiable {
     /// Left and right shown as one: "Quadriceps (both)".
     let both: Bool
     let injured: Bool
-    let note: TissueWeekNote.Reading?
     var id: String { both ? week.tissue.id + "|both" : week.id }
     var name: String {
         both ? "\(week.tissue.name) (both)" : "\(Format.side(week.side)) \(week.tissue.name.lowercased())"

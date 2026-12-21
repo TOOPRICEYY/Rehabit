@@ -42,12 +42,6 @@ final class LoadCache {
     var state: State?
     var windows: [Int: LoadWindow] = [:]
     var usual: [Int: (week: [String: Double], usual: [String: Double?])] = [:]
-    /// Each tissue's own weekly limits (Today.swift). They rest on weeks at
-    /// least a fortnight old, so a set typed in the workout in progress does
-    /// not change them. A set of a finished session added, changed or removed
-    /// can: `pastEdits` counts those.
-    var weekLimits: (revision: Int, pastEdits: Int, day: Day, limits: [String: (low: Double, high: Double)])?
-    var pastEdits = 0
 }
 
 /// Sets, steps and recorded activities as tissue load.
@@ -226,16 +220,6 @@ extension AppModel {
     func fullTissueDays(from: Day, through end: Day) -> [TissueDay] {
         let sets = loadSets().filter { $0.day >= from && $0.day <= end }
         return ledger.tissueDays(sets, through: end).filter { $0.day <= end }
-    }
-
-    func cachedWeekLimits() -> [String: (low: Double, high: Double)] {
-        let day = Day(now(), in: zone)
-        if let held = loadCache.weekLimits, held.revision == revision, held.pastEdits == loadCache.pastEdits, held.day == day {
-            return held.limits
-        }
-        let limits = ownWeekLimits()
-        loadCache.weekLimits = (revision, loadCache.pastEdits, day, limits)
-        return limits
     }
 
     /// The first day anything was logged or counted: a set, or steps.

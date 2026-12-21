@@ -98,12 +98,23 @@ Android.
    heavier load costs more than the same percentage of extra reps. At the usual weight a
    dose reads as "effective reps".
 4. **Named flags** (`flags.py`). Plain rules with a visible reason: load after 21 days
-   with none, a load 10 percent over the 28-day heaviest, back-to-back days, five loaded
-   days in nine, a load frozen for six sessions, a session 1.5 times the 28-day longest,
-   and so on. The weekly spike (this week against the mean of the previous four) is a
-   percentile rule: it fires when the ratio is in the top 5 percent of that tissue's own
-   ratios over the trailing year, leaving out the latest fortnight. A fixed 1.5 line
-   fired in up to two thirds of ordinary fortnights.
+   with none, back-to-back days, five loaded days in nine, a load frozen for six sessions,
+   a session 1.5 times the 28-day longest, and so on.
+   Steps in load are two rules, for every exercise and side: `first_time` (none in the
+   last 28 days) and `intensity_jump` (more than 10 percent above the 28-day heaviest).
+   When a tissue the exercise loads was strained inside those 28 days, both start again
+   the day after: the heaviest load since the strain is the reference, not the one it
+   happened under. The app shows that reference and the size of the step while a set is
+   entered, before it is lifted. A step is for choosing the next load. It is no alarm:
+   on a real year of training 59 of 123 training days had one, so `get_overview` gives
+   the person's own rate (`new_ground`) beside the flags.
+   There is no rule on this week's load against the weeks before (the acute to chronic
+   ratio). On the same year it was above 1.5 for some muscle group on 87 percent of days
+   and for a single group on 39 to 50 percent. The app still shows a week against a usual
+   one as a description.
+   A gap (first time, layoff) is counted from the last day the exercise was done at all.
+   A session spread from a watch's totals gives no load to compare with and ends a gap
+   all the same.
 5. **Recovery and steps** (`importers/garmin_daily.py`, `flags.py`). Overnight heart rate
    variability, resting heart rate, sleep and daily steps are stored per day, and missing
    days stay missing. Each is judged as the last 7 days against the 28 days before them,
@@ -155,9 +166,8 @@ Android.
    220 a minute the count is held to 220 (`counted_steps`, the same on the phone).
    Steps also count as tissue dose (`ledger.py`, "walking"): each leg takes half the day's
    steps and every 100 steps on a leg count as one effective rep, mostly on the calf and
-   Achilles with small shares for the thigh and hip. The weekly spike sees training and
-   walking together; the flags about sessions (density, re-entry, compensation) see
-   training only, since walking happens every day.
+   Achilles with small shares for the thigh and hip. The flags about sessions (density,
+   re-entry, compensation) see training only, since walking happens every day.
    Recorded activities (a ride, a row, a run, yoga) count as dose too:
 
        effective reps = minutes x rate(type) x intensity
@@ -209,8 +219,8 @@ fixtures.
 - Garmin sets are read one by one where the source gives them (reps, weight, duration,
   heart rate, rest after each set). Where only per-exercise totals exist, the service keeps
   one total row (its heaviest load is known) and the phone's evenly spread rows are marked
-  `estimated`. Exercise rules (intensity jump, rep jump, unchanged, layoff) read measured
-  rows only: an average is not a set. Rows named "unknown" carry no tissue load.
+  `estimated`. Exercise rules (intensity jump, rep jump, unchanged) read loads from
+  measured rows only: an average is not a set. Rows named "unknown" carry no tissue load.
 - Rep jump: the top set (heaviest, then most reps) against the best top set of the last
   28 days at the same or a lighter load (within 2.5%), above 1.2 times. For a body-weight
   exercise reps are the intensity. Unchanged needs the same top load and the same reps in

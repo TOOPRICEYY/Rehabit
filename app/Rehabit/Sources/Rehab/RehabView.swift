@@ -64,6 +64,19 @@ struct RehabView: View {
                             }
                         }
                     }
+                    if active.count > 1 {
+                        NavigationLink { AllSitesView() } label: {
+                            DashboardCard {
+                                HStack {
+                                    Label("Pain and load, every site", systemImage: "chart.xyaxis.line")
+                                    Spacer()
+                                    Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.tertiary)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("all-sites-link")
+                    }
                 }
                 .padding(16)
                 .animation(.default, value: model.checkInRound.map(\.id))

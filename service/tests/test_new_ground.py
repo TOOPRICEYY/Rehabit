@@ -1,0 +1,150 @@
+"""Steps in load: a first time in 28 days, a load above the 28-day heaviest, what a
+strain does to both, and gaps read from every day an exercise was done. Made-up data."""
+
+import json
+from datetime import date, timedelta
+
+from rehabit import digest, flags, ledger, replay
+from tests.test_model import add_set
+
+LB = 0.45359237
+DAY = date(2025, 5, 1)
+
+
+def _found(con, kind):
+    return [(r["day"], r["side"], r["detail"]) for r in con.execute(
+        "SELECT * FROM flag WHERE kind = ? ORDER BY day, id", (kind,))]
+
+
+def _run(con):
+    ledger.compute(con)
+    return flags.compute(con)
+
+
+def _at(days):
+    return DAY + timedelta(days=days)
+
+
+def _press(con, days, lb, side="right", name="Dumbbell Press", **kw):
+    add_set(con, _at(days), name=name, load_kg=None if lb is None else lb * LB, side=side, **kw)
+
+
+def _strain(con, days, side="right", tissues=("pec_major",), label="Right pec strain"):
+    con.execute("INSERT INTO injury(id, label, side, onset, onset_precision, tissues) VALUES (?,?,?,?,?,?)",
+                (label, label, side, _at(days).isoformat(), "day", json.dumps(list(tissues))))
+
+
+def _estimated(con, days, name="Dumbbell Press", side="right", source="watch"):
+    add_set(con, _at(days), name=name, load_kg=10.0, side=side, source=source)
+    con.execute("UPDATE set_entry SET granularity = 'estimated' WHERE source = ?", (source,))
+
+
+# A strain resets what a load is compared with --------------------------------
+
+def test_after_a_strain_loads_are_compared_with_those_since(con):
+    for days, lb in ((-20, 30), (-9, 35), (-5, 35), (0, 35)):
+        _press(con, days, lb)
+    _strain(con, 0)
+    _press(con, 7, 15)
+    _press(con, 10, 20)
+    _run(con)
+    # Against the 35 lb that hurt it, neither 15 nor 20 would be a step.
+    assert _found(con, "first_time") == [
+        (_at(7).isoformat(), "right", "Dumbbell Press (right): first time since Right pec strain on May 1")]
+    jumps = [x for x in _found(con, "intensity_jump") if x[0] > DAY.isoformat()]
+    assert jumps == [(_at(10).isoformat(), "right",
+                      "Dumbbell Press (right) at 20 lb, 1.33 times the heaviest since Right pec strain on May 1 (15 lb)")]
+
+
+def test_a_strain_resets_only_its_own_side_and_what_loads_it(con):
+    _press(con, -3, 30)                                                   # so the record is not empty before
+    for name, side, pattern in (("Dumbbell Press", "left", "press_horizontal"), ("Leg Press", "both", "leg_press"),
+                                ("Bench Press", "both", "press_horizontal")):
+        _press(con, -3, 35, side=side, name=name, exercise_id=pattern)
+        _press(con, 4, 35, side=side, name=name, exercise_id=pattern)
+    _strain(con, 0)
+    _run(con)
+    # The bench press works both arms, so the injured one is in it.
+    assert [d for _, _, d in _found(con, "first_time")] == ["Bench Press: first time since Right pec strain on May 1"]
+
+
+def test_a_strain_older_than_the_window_changes_nothing(con):
+    _strain(con, 0)
+    for days, lb in ((30, 35), (36, 36)):
+        _press(con, days, lb)
+    _run(con)
+    assert _found(con, "first_time") == [] and _found(con, "intensity_jump") == []
+
+
+# Every limb, first times, and the start of a record ------------------------------
+
+def test_a_step_is_said_for_a_leg_as_for_an_arm(con):
+    for days, lb in ((-10, 118), (-5, 118), (0, 167)):
+        _press(con, days, lb, side="both", name="Leg Press", exercise_id="leg_press")
+    _run(con)
+    assert [d for _, _, d in _found(con, "intensity_jump")] == [
+        "Leg Press at 167 lb, 1.42 times the heaviest of the 28 days before (118 lb)"]
+
+
+def test_first_time_needs_more_than_28_days_and_a_record_that_long(con):
+    _press(con, 0, 30)
+    _press(con, 10, 30, name="Fly")                                         # the record is ten days old
+    _press(con, 28, 30)                                                     # 28 days is a layoff, not a first
+    _press(con, 57, 30)
+    _press(con, 57, 20, name="Push Press")
+    _run(con)
+    assert _found(con, "first_time") == [
+        (_at(57).isoformat(), "right", "Dumbbell Press (right): first time in 29 days"),
+        (_at(57).isoformat(), "right", "Push Press (right): first time on record")]
+    assert [x[0] for x in _found(con, "layoff_no_step_back")] == [_at(28).isoformat()]   # and not said twice on day 57
+
+
+# A gap is read from every day the exercise was done ---------------------------------
+
+def test_an_estimated_session_ends_a_gap_though_it_gives_no_load(con):
+    _press(con, 0, 30)
+    _estimated(con, 20, name="dumbbell press")                              # another source, spread from totals
+    _press(con, 26, 30)
+    _press(con, 60, 30)
+    _estimated(con, 50, name="dumbbell press")
+    _run(con)
+    gaps = {r["day"]: r["value"] for r in con.execute("SELECT day, value FROM flag WHERE kind = 'layoff_no_step_back'")}
+    assert gaps == {_at(60).isoformat(): 10}                                # not 34; and day 26 is 6 days on, not 26
+    assert all(x[0] != _at(60).isoformat() for x in _found(con, "first_time"))
+
+
+# The weeks after a return are one row, and steps come with how common they are ------
+
+def test_the_weeks_after_a_return_are_one_row(con):
+    add_set(con, DAY)
+    for days in (30, 33, 40, 47, 80, 120, 125):
+        add_set(con, _at(days))
+    _run(con)
+    rows = [(r["day"], r["value"]) for r in con.execute(
+        "SELECT * FROM flag WHERE kind = 're_entry_period' AND scope = 'pec_major' AND side = 'left' ORDER BY day")]
+    assert rows == [(_at(47).isoformat(), 17), (_at(125).isoformat(), 5)]    # one for each return with a session after it
+
+
+def test_new_ground_says_how_many_training_days_had_a_step(con):
+    for days, lb in ((0, 30), (5, 30), (10, 40), (15, 40), (60, 40)):
+        _press(con, days, lb)
+    _run(con)
+    said = digest.new_ground(con, _at(60).isoformat())
+    assert (said["training_days"], said["days_with_a_step"]) == (5, 2)
+    firsts = digest.statements(con, _at(60).isoformat(), _at(60).isoformat(), kind="first_time")
+    assert [s["statement"] for s in firsts] == ["Dumbbell Press (right): first time in 45 days."]
+    assert "spike" not in replay.KINDS and "first_time" in replay.KINDS
+
+
+def test_expected_pain_and_the_site_of_a_sets_pain_come_in_beside_the_readings(con, profile, tmp_path):
+    from rehabit.importers import app
+    from tests.test_round5_attack import _export, _set, _workout
+    workout = _workout("w1", "2025-03-05", "Push")
+    workout["expectedPain"] = {"pec": 3, "bad": "x"}
+    sets = [_set("s1", "w1", "2025-03-05"), _set("s2", "w1", "2025-03-05")]
+    sets[0]["pain"], sets[0]["painInjuryID"] = 2, "pec"
+    for _ in range(2):                                                       # a second export replaces the first
+        app.import_export(con, _export(tmp_path / "x.json", [workout], sets), profile)
+    assert [tuple(r) for r in con.execute("SELECT session_id, injury_id, pain FROM pain_expected")] == [("app:w1", "app:pec", 3)]
+    assert [r[0] for r in con.execute("SELECT pain_injury_id FROM set_entry ORDER BY id")] == ["app:pec", None]
+    assert con.execute("SELECT COUNT(*) FROM pain_check").fetchone()[0] == 0

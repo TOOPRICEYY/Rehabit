@@ -131,7 +131,7 @@ final class AdvisorTests: XCTestCase {
         XCTAssertEqual(Set(advisor.advice(for: set(4, 20), history: history).map(\.kind)), [.density])
         XCTAssertEqual(Set(advisor.advice(for: set(12, 20), history: history).map(\.kind)), [.layoff])
         let back = Set(advisor.advice(for: set(40, 20), history: history).map(\.kind))
-        XCTAssertTrue(back.isSuperset(of: [.layoff, .reEntry]))
+        XCTAssertEqual(back, [.firstTime, .reEntry])
         let pec = Injury(label: "Left pec strain", side: .left, onset: start, tissues: ["pec_major"])
         let advice = advisor.advice(for: set(5, 20), history: history, injuries: [pec])
         XCTAssertEqual(advice.filter { $0.kind == .injuredTissue }.count, 1)
@@ -209,19 +209,27 @@ final class PainScheduleTests: XCTestCase {
         let workout = Workout(start: end.addingTimeInterval(-3600), zone: zone)
         let injury = Injury(label: "Right quad", side: .right, onset: Day("2025-11-01")!, tissues: ["quads"])
         let checks = schedule.checks(for: injury, workout: workout, endedAt: end)
-        XCTAssertEqual(checks.map(\.moment), [.afterSession, .evening, .nextMorning, .hours24, .hours48])
-        XCTAssertEqual(checks[1].dueAt, date("2025-11-18T02:00:00Z"))   // 9 PM local, same day
-        XCTAssertEqual(checks[2].dueAt, date("2025-11-18T13:00:00Z"))   // 8 AM local
-        XCTAssertEqual(checks[2].dueDay.description, "2025-11-18")
+        XCTAssertEqual(checks.map(\.moment), [.afterSession, .nextMorning])
+        XCTAssertEqual(checks[1].dueAt, date("2025-11-18T13:00:00Z"))   // 8 AM local
+        XCTAssertEqual(checks[1].dueDay.description, "2025-11-18")
         XCTAssertTrue(checks.allSatisfy { $0.pain == nil && !$0.isAnswered })
     }
 
-    func testALateSessionSkipsTheEveningCheck() {
-        let schedule = PainSchedule(zone: zone)
+    /// Later questions are asked only where nothing else would answer them: at the
+    /// time a plan says pain should have settled, and two days on with no daily question.
+    func testLaterQuestionsAreForAPlansTimeToSettleOrNoDailyQuestion() {
         let end = date("2025-11-18T01:00:00Z")                           // 8 PM local
         let workout = Workout(start: end, zone: zone)
-        let injury = Injury(label: "x", side: .left, onset: Day("2025-11-01")!, tissues: ["calf"])
-        XCTAssertFalse(schedule.checks(for: injury, workout: workout, endedAt: end).contains { $0.moment == .evening })
+        var injury = Injury(label: "x", side: .left, onset: Day("2025-11-01")!, tissues: ["calf"])
+        func moments(_ schedule: PainSchedule) -> [PainCheckMoment] {
+            schedule.checks(for: injury, workout: workout, endedAt: end).map(\.moment)
+        }
+        XCTAssertEqual(moments(PainSchedule(zone: zone)), [.afterSession, .nextMorning])
+        XCTAssertEqual(moments(PainSchedule(zone: zone, daily: false)), [.afterSession, .nextMorning, .hours48])
+        injury.plan = InjuryPlan(rule: PainRule(duringMax: 3, settleHours: 24))
+        XCTAssertEqual(moments(PainSchedule(zone: zone)), [.afterSession, .nextMorning, .hours24])
+        injury.plan = InjuryPlan(rule: PainRule(settleHours: 12))         // 8 AM: the morning is that time
+        XCTAssertEqual(moments(PainSchedule(zone: zone)), [.afterSession, .nextMorning])
     }
 
     func testOnlyInjuriesTheSessionLoadedAreAsked() {
@@ -287,7 +295,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertNil(model.active)
         XCTAssertEqual(model.workouts.count, 1)
         XCTAssertEqual(model.dueChecks.count, 1)
-        XCTAssertEqual(model.upcomingChecks.filter { $0.workoutID != nil }.count, 4)
+        XCTAssertEqual(model.upcomingChecks.filter { $0.workoutID != nil }.count, 1)
 
         model.answer(dueNow[0], pain: 2.7, type: .ache)
         XCTAssertEqual(model.painHistory(for: model.injuries[0]).first?.pain, 2.5)
@@ -298,7 +306,7 @@ final class AppModelTests: XCTestCase {
         // The delayed ones came due and lapsed unanswered: a reading given days late would be
         // filed under a moment it does not describe. Only the morning's question is left.
         XCTAssertEqual(model.dueChecks.map(\.moment), [.baseline])
-        XCTAssertEqual(model.checks.filter { !$0.isAnswered }.count, 4)
+        XCTAssertEqual(model.checks.filter { !$0.isAnswered }.count, 1)
         model.startWorkout()
         var again = try XCTUnwrap(model.addSet(extension_))
         XCTAssertEqual(again.loadValue, 30)

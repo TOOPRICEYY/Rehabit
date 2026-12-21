@@ -116,15 +116,20 @@ public struct LedgerSet: Sendable {
     public var reps: Double?
     public var holdSeconds: Double?
     public var loadKg: Double?
+    /// Spread evenly from a source's totals: it was done, but its load is an
+    /// average and no load to compare another with.
+    public var estimated: Bool
 
     public init(day: Day, exercise: String, pattern: String?, side: Side, kind: SetKind,
-                reps: Double?, holdSeconds: Double?, loadKg: Double?) {
+                reps: Double?, holdSeconds: Double?, loadKg: Double?, estimated: Bool = false) {
+        self.estimated = estimated
         self.day = day; self.exercise = exercise; self.pattern = pattern; self.side = side
         self.kind = kind; self.reps = reps; self.holdSeconds = holdSeconds; self.loadKg = loadKg
     }
 
     /// Loads are compared within one exercise name on one side.
-    var referenceKey: String { exercise.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() + "|" + side.rawValue }
+    var referenceKey: String { nameKey + "|" + side.rawValue }
+    var nameKey: String { exercise.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
 }
 
 public struct SetDose: Sendable {
@@ -180,7 +185,7 @@ public struct Ledger: Sendable {
     public func ledgerSet(_ set: WorkoutSet, profile: Profile) -> LedgerSet {
         LedgerSet(day: set.workoutDay, exercise: set.exercise, pattern: set.pattern, side: set.side,
                   kind: set.kind, reps: set.reps, holdSeconds: set.holdSeconds,
-                  loadKg: loadKg(set, profile: profile))
+                  loadKg: loadKg(set, profile: profile), estimated: set.isEstimate)
     }
 
     func effectiveReps(_ set: LedgerSet) -> Double {

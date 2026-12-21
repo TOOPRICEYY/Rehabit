@@ -130,6 +130,17 @@ CREATE TABLE IF NOT EXISTS pain_check (
 );
 CREATE INDEX IF NOT EXISTS pain_check_day ON pain_check(day);
 
+-- The pain the person expected the next morning for one injury, said before the
+-- first set. An expectation, not a reading: it is compared with the next_morning
+-- answer of the same session and never averaged with it.
+CREATE TABLE IF NOT EXISTS pain_expected (
+  session_id TEXT NOT NULL,
+  injury_id TEXT NOT NULL,
+  pain REAL NOT NULL,
+  source TEXT NOT NULL,
+  PRIMARY KEY (session_id, injury_id)
+);
+
 -- Which daily_metric rows last arrived through the app's export, so a new
 -- export replaces exactly those and leaves directly imported rows alone, also
 -- rows of the same source name (the phone files what it read from Garmin under
