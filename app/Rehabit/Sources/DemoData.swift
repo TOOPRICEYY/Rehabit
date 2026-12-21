@@ -65,6 +65,10 @@ enum DemoData {
         model.profile = Profile(bodyweightKg: 78, unit: .lb)
         model.save(Injury(label: "Left quad strain", side: .left, onset: Day(Date().addingTimeInterval(-20 * 86_400)),
                           tissues: ["quads"]))
+        if args.contains("-demo-steps") {
+            model.save(Injury(label: "Right pec strain", side: .right, onset: Day(Date().addingTimeInterval(-15 * 86_400)),
+                              tissues: ["pec_major"]))
+        }
         func entry(_ name: String) -> CatalogueExercise { model.library.catalogue.first { $0.name == name }! }
         func fill(_ s: WorkoutSet, _ load: Double?, _ reps: Double?, pain: Double? = nil, warmup: Bool = false) {
             var s = model.activeSets.first { $0.id == s.id } ?? s
@@ -89,6 +93,10 @@ enum DemoData {
             }
             for _ in 0..<3 { fill(model.addExercise(bench, mode: .together)[0], 30, 10) }
             if day % 2 == 0 { for _ in 0..<3 { fill(model.addExercise(rdl, mode: .together)[0], 95, 8) } }
+            if args.contains("-demo-steps"), day <= 17 {
+                // With -demo-steps: leg press, so today's set can step above its best.
+                for _ in 0..<3 { fill(model.addExercise(entry("Leg Press (Machine)"), mode: .together)[0], 118, 8) }
+            }
             model.finishWorkout(removingUnfinished: true)
         }
         // A workout brought in from Hevy, with no sides logged.
@@ -175,6 +183,10 @@ enum DemoData {
         var withNote = model.activeSets.first { $0.id == rows[0].id }!
         withNote.loadValue = 32.5
         model.update(withNote, partner: model.activeSets.first { $0.id == rows[1].id })
+        if args.contains("-demo-steps") {
+            // Today's leg press, 42 percent above the heaviest of the 28 days before.
+            fill(model.addExercise(entry("Leg Press (Machine)"), mode: .together)[0], 167, 8)
+        }
         return model
     }
 }
