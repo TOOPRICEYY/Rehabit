@@ -123,6 +123,9 @@ struct LoadPainChart: View {
             .chartXScale(domain: span)
             .chartYScale(domain: 0...10)
             .chartYAxis { AxisMarks(position: .leading, values: [0, 5, 10]) { _ in AxisGridLine(); AxisValueLabel().font(.caption2) } }
+            // Aligned labels stay inside the card at both ends of the span.
+            .chartXAxis { AxisMarks(preset: .aligned, values: .automatic(desiredCount: 4)) { _ in
+                AxisGridLine(); AxisValueLabel(format: .dateTime.month(.abbreviated).day()).font(.caption2) } }
             .chartOverlay { proxy in tapToSelect(proxy) }
             .frame(height: 110)
             .accessibilityHidden(true)          // its numbers are in the day's line, read with the chart above

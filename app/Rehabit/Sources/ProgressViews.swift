@@ -255,6 +255,8 @@ struct SymmetrySection: View {
                 Text("Left and right")
             } footer: {
                 Text("The \(Format.side(injury.side).lowercased()) side as a share of the \(Format.side(other).lowercased()), over the last four weeks. A description, not a target.")
+                    // Shown inside a card, not a List, so it is styled as a footnote here.
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
     }
