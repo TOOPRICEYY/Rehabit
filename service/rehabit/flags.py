@@ -349,7 +349,7 @@ def _top_set(session: dict, t: Thresholds) -> dict | None:
 
 
 def _exercise_name(row) -> str:
-    return row["source_exercise"].strip().lower()
+    return library.name_key(row["source_exercise"])
 
 
 def _overlap(a: str, b: str) -> bool:

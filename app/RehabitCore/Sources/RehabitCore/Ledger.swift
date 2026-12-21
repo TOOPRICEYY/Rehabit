@@ -127,9 +127,9 @@ public struct LedgerSet: Sendable {
         self.kind = kind; self.reps = reps; self.holdSeconds = holdSeconds; self.loadKg = loadKg
     }
 
-    /// Loads are compared within one exercise name on one side.
+    /// Loads are compared within one exercise, however it is named, on one side.
     var referenceKey: String { nameKey + "|" + side.rawValue }
-    var nameKey: String { exercise.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+    var nameKey: String { ExerciseName.key(exercise) }
 }
 
 public struct SetDose: Sendable {

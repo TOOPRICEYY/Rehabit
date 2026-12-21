@@ -168,4 +168,34 @@ final class NewGroundTests: XCTestCase {
         m.logBaseline(injury: pec, pain: 3)
         XCTAssertEqual(m.checks.filter { $0.moment == .baseline }.map(\.pain), [3])
     }
+
+    // MARK: One exercise under two names
+
+    func testNamesOfOneExerciseShareAKeyAndOthersDoNot() async throws {
+        // The same cases as the service's test_new_ground.py.
+        let same = [("Dumbbell Bench Press", "Bench Press (Dumbbell)"), ("Barbell Biceps Curl", "Bicep Curl (Barbell)"),
+                    ("Dumbbell Lateral Raise", "Lateral Raise (Dumbbell)"), ("Leg Press", "Leg Press (Machine)"),
+                    ("Dumbbell Flye", "Chest Fly (Dumbbell)"), ("Pullups", "Pull-Up"), ("Seated Cable Row", "Seated Row (Cable)"),
+                    ("Lat Pulldown", "lat pulldown (cable) "), ("One Arm Cable Lateral Raise", "Single-Arm Lateral Raise (Cable)"),
+                    ("Slow Crunches", "Slow crunch"), ("Triceps Pushdown", "Triceps Pushdown (Cable)")]
+        let apart = [("Bench Press", "Bench Press (Barbell)"), ("Curl", "Bicep Curl (Barbell)"), ("Pull Up", "Weighted Pull Up"),
+                     ("Bicep Curl (Barbell)", "Close Grip Barbell Curl"), ("Bench Press (Dumbbell)", "Incline Bench Press (Dumbbell)"),
+                     ("Bench Press (Dumbbell)", "Single-Arm Bench Press (Dumbbell)"), ("Row", "Barbell Row")]
+        for (a, b) in same { XCTAssertEqual(ExerciseName.key(a), ExerciseName.key(b), "\(a), \(b)") }
+        for (a, b) in apart { XCTAssertNotEqual(ExerciseName.key(a), ExerciseName.key(b), "\(a), \(b)") }
+        let names = try model().library.catalogue.map(\.name)
+        XCTAssertEqual(Set(names.map(ExerciseName.key)).count, names.count)
+    }
+
+    func testAnImportedNameCountsTowardsTheReference() async throws {
+        let m = try model()
+        try session(m, back: 5, "Bench Press (Dumbbell)", [30])
+        for var set in m.allSets { set.exercise = "Dumbbell Bench Press"; m.update(set) }
+        XCTAssertEqual(Set(m.allSets.map(\.exercise)), ["Dumbbell Bench Press"])
+        m.startWorkout()
+        try add(m, "Bench Press (Dumbbell)", 35, side: .right, done: false)
+        let line = try XCTUnwrap(m.loadSteps(for: m.block("Bench Press (Dumbbell)")).first)
+        XCTAssertTrue(line.isStep)
+        XCTAssertTrue(try XCTUnwrap(line.text).contains("28-day best: 30 lb"), line.text ?? "")
+    }
 }
