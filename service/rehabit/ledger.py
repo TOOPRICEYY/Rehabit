@@ -233,8 +233,8 @@ def _d(text: str) -> date:
 
 
 def reference_key(row: sqlite3.Row | dict) -> tuple[str, str]:
-    """Loads are compared within one source's naming of one exercise on one side."""
-    return (f"{row['source']}|{row['source_exercise'].strip().lower()}", row["side"])
+    """Loads are compared within one source, one exercise (however it is named) and one side."""
+    return (f"{row['source']}|{library.name_key(row['source_exercise'])}", row["side"])
 
 
 def effective_reps(row: sqlite3.Row | dict, settings: Settings) -> float:

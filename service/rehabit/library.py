@@ -8,6 +8,7 @@ with estimate_source='default' so later corrections can be told apart.
 
 from __future__ import annotations
 
+import functools
 import re
 import sqlite3
 
@@ -514,6 +515,34 @@ def match_exercise(source_name: str) -> str | None:
         if pattern.search(name):
             return exercise_id or None
     return None
+
+
+# One exercise is named differently by each app: "Dumbbell Bench Press" and
+# "Bench Press (Dumbbell)". The app has the same rules in ExerciseName.swift.
+_NAME_WORDS = {
+    "db": "dumbbell", "bb": "barbell", "kb": "kettlebell", "one": "single", "flye": "fly", "flies": "fly",
+    "pullup": "pull up", "chinup": "chin up", "pushup": "push up", "situp": "sit up",
+}
+# Words that add nothing once another is there: a leg press is a machine.
+_NAME_IMPLIED = (("curl", "bicep"), ("leg", "machine"), ("pulldown", "cable"), ("pushdown", "cable"), ("fly", "chest"))
+
+
+@functools.lru_cache(maxsize=4096)
+def name_key(source_name: str) -> str:
+    """The name to compare exercises by: its words, whatever their order, case,
+    punctuation or plural. Words that change the lift ("incline", "cable",
+    "close grip") stay, and a name that leaves the equipment out is its own."""
+    words: set[str] = set()
+    for word in re.findall(r"[^\W_]+", source_name.lower()):
+        if len(word) > 3 and word.endswith("ches"):
+            word = word[:-2]
+        elif len(word) > 3 and word.endswith("s") and not word.endswith("ss") and word not in _NAME_WORDS:
+            word = word[:-1]
+        words.update(_NAME_WORDS.get(word, word).split())
+    for present, implied in _NAME_IMPLIED:
+        if present in words:
+            words.discard(implied)
+    return " ".join(sorted(words))
 
 
 def seed(con: sqlite3.Connection) -> None:

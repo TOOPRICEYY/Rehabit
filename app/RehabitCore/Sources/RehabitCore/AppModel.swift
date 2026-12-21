@@ -119,7 +119,7 @@ public final class AppModel {
         active = workout
     }
 
-    /// Every set of an exercise, of any workout. Case and outer spaces in the name do not matter.
+    /// Every set of an exercise, of any workout, under any of its names.
     func sets(named exercise: String) -> [WorkoutSet] {
         if nameIndex == nil {
             var index: [String: [WorkoutSet]] = [:]
@@ -285,10 +285,8 @@ public final class AppModel {
         return earlier.filter { $0.workoutID == last.workoutID }.sorted { $0.position < $1.position }
     }
 
-    /// Names are compared the way the ledger compares them: case and outer spaces do not matter.
-    static func normal(_ name: String) -> String {
-        name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    }
+    /// Names are compared the way the ledger compares them: "Dumbbell Bench Press" is "Bench Press (Dumbbell)".
+    static func normal(_ name: String) -> String { ExerciseName.key(name) }
 
     /// The picker entry for a set already logged, so "add set" can repeat it.
     public func catalogueEntry(for set: WorkoutSet) -> CatalogueExercise {

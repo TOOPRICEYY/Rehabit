@@ -4,7 +4,7 @@ strain does to both, and gaps read from every day an exercise was done. Made-up 
 import json
 from datetime import date, timedelta
 
-from rehabit import digest, flags, ledger, replay
+from rehabit import digest, flags, ledger, library, replay
 from tests.test_model import add_set
 
 LB = 0.45359237
@@ -148,3 +148,35 @@ def test_expected_pain_and_the_site_of_a_sets_pain_come_in_beside_the_readings(c
     assert [tuple(r) for r in con.execute("SELECT session_id, injury_id, pain FROM pain_expected")] == [("app:w1", "app:pec", 3)]
     assert [r[0] for r in con.execute("SELECT pain_injury_id FROM set_entry ORDER BY id")] == ["app:pec", None]
     assert con.execute("SELECT COUNT(*) FROM pain_check").fetchone()[0] == 0
+
+
+# One exercise under two names --------------------------------------------------
+
+SAME = [("Dumbbell Bench Press", "Bench Press (Dumbbell)"), ("Barbell Biceps Curl", "Bicep Curl (Barbell)"),
+        ("Dumbbell Lateral Raise", "Lateral Raise (Dumbbell)"), ("Leg Press", "Leg Press (Machine)"),
+        ("Dumbbell Flye", "Chest Fly (Dumbbell)"), ("Pullups", "Pull-Up"), ("Seated Cable Row", "Seated Row (Cable)"),
+        ("Lat Pulldown", "lat pulldown (cable) "), ("One Arm Cable Lateral Raise", "Single-Arm Lateral Raise (Cable)"),
+        ("Slow Crunches", "Slow crunch"), ("Triceps Pushdown", "Triceps Pushdown (Cable)")]
+APART = [("Bench Press", "Bench Press (Barbell)"), ("Curl", "Bicep Curl (Barbell)"), ("Pull Up", "Weighted Pull Up"),
+         ("Bicep Curl (Barbell)", "Close Grip Barbell Curl"), ("Bench Press (Dumbbell)", "Incline Bench Press (Dumbbell)"),
+         ("Bench Press (Dumbbell)", "Single-Arm Bench Press (Dumbbell)"), ("Row", "Barbell Row")]
+
+
+def test_names_of_one_exercise_share_a_key_and_others_do_not():
+    for a, b in SAME:
+        assert library.name_key(a) == library.name_key(b), (a, b)
+    for a, b in APART:
+        assert library.name_key(a) != library.name_key(b), (a, b)
+    names = [c["name"] for c in library.export()["catalogue"]]
+    assert len({library.name_key(n) for n in names}) == len(names)
+
+
+def test_another_name_for_an_exercise_is_not_a_first_time_and_its_loads_count(con):
+    _press(con, -400, 30, name="Bench Press (Dumbbell)")
+    _press(con, 0, 20, name="Dumbbell Bench Press")
+    _press(con, 9, 30, name="Dumbbell Bench Press")
+    _press(con, 16, 35, name="Bench Press (Dumbbell)")
+    _run(con)
+    assert [x[0] for x in _found(con, "first_time")] == [_at(0).isoformat()]
+    assert _found(con, "intensity_jump")[-1] == (
+        _at(16).isoformat(), "right", "Bench Press (Dumbbell) (right) at 35 lb, 1.17 times the heaviest of the 28 days before (30 lb)")
