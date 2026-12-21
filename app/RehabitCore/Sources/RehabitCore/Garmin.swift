@@ -108,15 +108,17 @@ public actor GarminClient {
         case unavailable
     }
 
-    func readSets(activityID: String, totals: [GarminSets.Totals], unit: WeightUnit) async -> FileSets {
-        guard let blob = try? await file("/download-service/files/activity/\(activityID)") else { return .unavailable }
-        guard let fit = try? FitDecoder.decode(blob) else { return .unmatched }
-        guard let sets = Self.named(GarminSets.recorded(fit), totals: totals, unit: unit) else { return .unmatched }
-        return .recorded(sets)
+    /// The heart rate comes with either answer the file gives; it is empty for a file that cannot be read.
+    func readSets(activityID: String, totals: [GarminSets.Totals], unit: WeightUnit) async -> (sets: FileSets, heart: HeartReading?) {
+        guard let blob = try? await file("/download-service/files/activity/\(activityID)") else { return (.unavailable, nil) }
+        guard let fit = try? FitDecoder.decode(blob) else { return (.unmatched, HeartReading()) }
+        let heart = HeartReading(fit: fit)
+        guard let sets = Self.named(GarminSets.recorded(fit), totals: totals, unit: unit) else { return (.unmatched, heart) }
+        return (.recorded(sets), heart)
     }
 
     func recordedSets(activityID: String, totals: [GarminSets.Totals], unit: WeightUnit) async -> [ImportedSet]? {
-        if case .recorded(let sets) = await readSets(activityID: activityID, totals: totals, unit: unit) { return sets }
+        if case .recorded(let sets) = await readSets(activityID: activityID, totals: totals, unit: unit).sets { return sets }
         return nil
     }
 
@@ -275,7 +277,9 @@ public actor GarminClient {
                 let sourceID = String(Int64(id))
                 if needsSets(sourceID), !downloadsFailed, downloads < maxDownloads {
                     downloads += 1
-                    switch await readSets(activityID: sourceID, totals: totals, unit: unit) {
+                    let read = await readSets(activityID: sourceID, totals: totals, unit: unit)
+                    workout.heart = read.heart
+                    switch read.sets {
                     case .recorded(let sets):
                         workout.sets = sets
                         out.append(workout)
@@ -349,12 +353,17 @@ extension AppModel {
             guard let workout = byID[id], workout.garminSetsChecked != true, let sets = present[id], !sets.isEmpty else { return false }
             return sets.allSatisfy(\.isEstimate)
         }
+        // A session merged into a logged workout is read for its heart rate, if that was not kept before.
+        let unheard = mergedSessions.filter { $0.id.hasPrefix(GarminSource.sourceName + ":") && !hasTrace($0.id) }
+        let unheardIDs = Set(unheard.map(\.id)), foldedIDs = Set(mergedSessions.map(\.id))
+        let furthest = unheard.map { today.days(since: $0.startDay) + 1 }.max() ?? 0
         let backlog = byID.keys.contains { waiting($0) && today.days(since: byID[$0]!.startDay) < 90 }
-        let days = backlog || !profile.garminSetsBackfilled ? max(days, 90) : days
+        let days = max(backlog || !profile.garminSetsBackfilled ? max(days, 90) : days, min(furthest, 400))
         do {
             let found = try await client.workouts(from: today.adding(-days), through: today,
                                                   zone: zone, unit: profile.unit, needsSets: { sourceID in
                 let id = AppModel.importID(source: GarminSource.sourceName, sourceID: sourceID)
+                if foldedIDs.contains(id) { return unheardIDs.contains(id) }
                 guard byID[id] != nil else { return !((try? self.store.isDeleted(Workout.self, id: id)) ?? false) }
                 return waiting(id)
             }, maxDownloads: GarminClient.downloadsPerRead)
@@ -362,6 +371,7 @@ extension AppModel {
             // one-sided injury says nothing about it: the watch may hold either side.
             let summary = importWorkouts(found, source: GarminSource.sourceName, inferSide: false)
             if !profile.garminSetsBackfilled { var p = profile; p.garminSetsBackfilled = true; profile = p }
+            mergeWhatIsClear()
             return summary
         } catch {
             lastError = String(describing: error)

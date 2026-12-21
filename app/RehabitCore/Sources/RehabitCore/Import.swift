@@ -15,6 +15,8 @@ public struct ImportedWorkout: Equatable, Sendable {
     /// Its recorded file was read but the sets could not be named: its sets are
     /// spread from totals and need not be read again.
     public var setsChecked = false
+    /// The heart rate in its recorded file, when that was read; empty when it held none.
+    public var heart: HeartReading?
     /// The date it was done on where it was done, when the source says. Nil:
     /// the date of `start` on this phone's now().
     public var day: Day?
@@ -363,7 +365,7 @@ extension AppModel {
     /// Stores workouts read from another app. Reading the same file again adds nothing.
     @discardableResult
     public func importWorkouts(_ imported: [ImportedWorkout], source: String, inferSide: Bool = true) -> ImportSummary {
-        var summary = ImportSummary(), unmapped = Set<String>()
+        var summary = ImportSummary(), unmapped = Set<String>(), refill = Set<String>()
         attempt {
             for item in imported {
                 let id = AppModel.importID(source: source, sourceID: item.sourceID)
@@ -423,8 +425,18 @@ extension AppModel {
                 } else { summary.workoutsSkipped += 1 }
             }
         }
+        attempt {
+            for item in imported {
+                guard let reading = item.heart else { continue }
+                let id = AppModel.importID(source: source, sourceID: item.sourceID)
+                guard !hasTrace(id), let workout = try store.find(Workout.self, id: id) else { continue }
+                try store.save(HeartTrace(workout: workout, reading: reading, updatedAt: now()))
+                if let target = workout.mergedInto { refill.insert(target) }
+            }
+        }
         summary.unmapped = unmapped.sorted()
         reload()
+        for id in refill { fillHeartRates(of: id) }
         return summary
     }
 }

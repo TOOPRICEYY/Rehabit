@@ -1,0 +1,302 @@
+import Foundation
+
+/// What becomes of one exercise of a watch's session when it is merged into a
+/// workout logged by hand.
+public enum MergeChoice: Hashable, Sendable {
+    /// The same work as sets already logged: the logged ones stand.
+    case logged
+    /// Not kept in the merged workout.
+    case leaveOut
+    /// Only the watch has it: its sets are added, on this side.
+    case add(Side)
+}
+
+public struct MergeItem: Identifiable, Equatable, Sendable {
+    /// The watch's name for the exercise.
+    public let exercise: String
+    public let setIDs: [String]
+    /// The logged exercise with the same movement, if there is one, and the sides it was logged on.
+    public let loggedExercise: String?
+    public let loggedSides: [Side]
+    public var choice: MergeChoice
+    public var id: String { exercise }
+}
+
+/// A strength session from the watch and a workout logged by hand that are one
+/// session, and what the merge would do. Nothing changes until it is merged.
+public struct WatchMerge: Identifiable, Equatable, Sendable {
+    public let watch: Workout
+    public let logged: Workout
+    public var items: [MergeItem]
+    public var id: String { watch.id + ">" + logged.id }
+    /// True when merging adds no set: all the watch brings is time and heart rate.
+    public var addsNothing: Bool { items.allSatisfy { if case .add = $0.choice { return false } else { return true } } }
+}
+
+/// A logged workout keeps everything entered in it. The watch's session is not
+/// deleted but folded into it: hidden, no longer counted, and brought back whole
+/// by separating the two. Its heart rate is read beside the logged sets.
+extension AppModel {
+    /// Logged in Rehabit itself: ids from another source name it ("hevy:…").
+    static func isNative(_ workout: Workout) -> Bool { !workout.id.contains(":") }
+
+    /// Watch sessions that share at least half their time with a workout logged
+    /// here. Newest first. One the person chose to keep apart is not offered.
+    public var mergeOffers: [WatchMerge] {
+        let native = workouts.filter { AppModel.isNative($0) && $0.activity == nil }
+        guard !native.isEmpty else { return [] }
+        return workouts.filter { AppModel.isFromWatch($0) && $0.activity == nil }.compactMap { watch in
+            let best = native.filter { !(watch.overlapsKept ?? []).contains($0.id) }
+                .map { (workout: $0, share: AppModel.sharedPart(watch, $0)) }
+                .max { ($0.share, $1.workout.id) < ($1.share, $0.workout.id) }
+            guard let best, best.share >= 0.5 else { return nil }
+            return mergeOffer(watch: watch, logged: best.workout)
+        }.sorted { $0.watch.start > $1.watch.start }
+    }
+
+    /// Pairs from one visit with something to settle that are not offered to be merged.
+    public var otherOverlaps: [SessionOverlap] {
+        let offered = Set(mergeOffers.map(\.watch.id))
+        return sessionOverlaps.filter { !offered.contains($0.watch.id) }
+    }
+
+    /// The time two sessions share, as a part of the shorter one.
+    static func sharedPart(_ a: Workout, _ b: Workout) -> Double {
+        let aEnd = a.end ?? a.start, bEnd = b.end ?? b.start
+        let shorter = min(aEnd.timeIntervalSince(a.start), bEnd.timeIntervalSince(b.start))
+        guard shorter > 0 else { return 0 }
+        return max(0, min(aEnd, bEnd).timeIntervalSince(max(a.start, b.start)) / shorter)
+    }
+
+    /// Sessions this one could be merged with by hand: the other kind (from the
+    /// watch, or logged), begun within three hours of it. The closest in time first.
+    public func mergePartners(for workout: Workout) -> [Workout] {
+        guard workout.activity == nil, workout.end != nil else { return [] }
+        let watch = AppModel.isFromWatch(workout)
+        return workouts.filter {
+            $0.activity == nil && AppModel.isFromWatch($0) != watch && abs($0.start.timeIntervalSince(workout.start)) <= 3 * 3600
+        }.sorted {
+            (-AppModel.sharedPart($0, workout), abs($0.start.timeIntervalSince(workout.start)))
+                < (-AppModel.sharedPart($1, workout), abs($1.start.timeIntervalSince(workout.start)))
+        }
+    }
+
+    /// What merging two sessions would do, for the person to look over: an
+    /// exercise in both is counted once, as logged; one the watch alone has is
+    /// added; sets with other weights than a one-sided log are taken to be the other side.
+    public func mergeOffer(watch: Workout, logged: Workout) -> WatchMerge {
+        let mine = sets(of: logged).filter { !$0.isBlank }
+        let items = ExerciseBlock.blocks(sets(of: watch)).map { block -> MergeItem in
+            let name = AppModel.normal(block.exercise), pattern = block.sample?.pattern
+            let same = mine.filter { AppModel.normal($0.exercise) == name || (pattern != nil && $0.pattern == pattern) }
+            let sides = Set(same.flatMap(\.side.bodySides))
+            let choice: MergeChoice
+            if same.isEmpty {
+                // Sets the watch could not name say nothing the log does not.
+                choice = pattern == nil ? .leaveOut : .add(Set(block.sets.map(\.side)).count == 1 ? block.sets[0].side : .both)
+            } else if sides.count == 1, let side = sides.first, block.sets.allSatisfy({ $0.side == .both && $0.sideInferred != false }),
+                      !AppModel.sameWeights(block.sets, same) {
+                choice = .add(side == .left ? .right : .left)
+            } else if Set(block.sets.flatMap(\.side.bodySides)).isDisjoint(with: sides) {
+                choice = .add(block.sets[0].side)
+            } else {
+                choice = .logged
+            }
+            return MergeItem(exercise: block.exercise, setIDs: block.sets.map(\.id), loggedExercise: same.first?.exercise,
+                             loggedSides: Side.allCases.filter { side in same.contains { $0.side == side } }, choice: choice)
+        }
+        return WatchMerge(watch: watch, logged: logged, items: items)
+    }
+
+    /// Whether the watch's weights are ones that were logged, or are not known.
+    private static func sameWeights(_ watch: [WorkoutSet], _ logged: [WorkoutSet]) -> Bool {
+        func kg(_ set: WorkoutSet) -> Double? { set.loadValue.flatMap { $0 > 0 ? $0 * set.loadUnit.kilograms : nil } }
+        let known = logged.compactMap(kg)
+        return watch.compactMap(kg).allSatisfy { load in known.contains { abs($0 - load) <= max(0.3, load * 0.025) } }
+    }
+
+    /// The id of a watch's set added to a workout: it names both, so separating finds it.
+    private static func addedID(_ set: String, to workout: String) -> String { workout + ":from:" + set }
+
+    /// Folds the watch's session into the logged one.
+    public func merge(_ offer: WatchMerge) {
+        guard var watch = workouts.first(where: { $0.id == offer.watch.id }),
+              let logged = workouts.first(where: { $0.id == offer.logged.id }), watch.id != logged.id else { return }
+        let theirs = Dictionary(sets(of: watch).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var position = (sets(of: logged).map(\.position).max() ?? -1) + 1, added: [WorkoutSet] = []
+        for item in offer.items {
+            guard case .add(let side) = item.choice else { continue }
+            for id in item.setIDs {
+                guard var set = theirs[id] else { continue }
+                set.id = AppModel.addedID(id, to: logged.id)
+                set.workoutID = logged.id; set.workoutDay = logged.startDay; set.position = position
+                if set.side != side { set.side = side; set.sideInferred = false }
+                set.updatedAt = now()
+                position += 1
+                added.append(set)
+            }
+        }
+        watch.mergedInto = logged.id
+        watch.updatedAt = now()
+        attempt {
+            // The sets first: a failure between the two leaves nothing missing.
+            try store.saveAll(added)
+            try store.save(watch)
+        }
+        reload()
+        fillHeartRates(of: logged.id)
+    }
+
+    /// The watch sessions merged into a workout, earliest first.
+    public func merged(into workout: Workout) -> [Workout] {
+        mergedSessions.filter { $0.mergedInto == workout.id }.sorted { $0.start < $1.start }
+    }
+
+    /// Takes a merged watch session out again: it returns as it was, the sets it
+    /// brought leave the logged workout, and so do the heart rates it gave.
+    public func separate(_ watch: Workout) {
+        guard var watch = mergedSessions.first(where: { $0.id == watch.id }), let target = watch.mergedInto else { return }
+        watch.mergedInto = nil
+        if !(watch.overlapsKept ?? []).contains(target) { watch.overlapsKept = (watch.overlapsKept ?? []) + [target] }
+        watch.updatedAt = now()
+        attempt {
+            try store.save(watch)
+            for set in try store.all(WorkoutSet.self, parent: watch.id) {
+                try store.delete(WorkoutSet.self, id: AppModel.addedID(set.id, to: target), at: now())
+            }
+        }
+        reload()
+        fillHeartRates(of: target)
+    }
+
+    /// Keeps two sessions apart: both count, and merging them is not offered again.
+    public func keepApart(_ offer: WatchMerge) {
+        guard var watch = workouts.first(where: { $0.id == offer.watch.id }),
+              !(watch.overlapsKept ?? []).contains(offer.logged.id) else { return }
+        watch.overlapsKept = (watch.overlapsKept ?? []) + [offer.logged.id]
+        update(watch)
+    }
+
+    /// Merges what needs no choice, when the person asked for that in Settings.
+    func mergeWhatIsClear() {
+        guard profile.mergesWatchSessions else { return }
+        for offer in mergeOffers where offer.addsNothing { merge(offer) }
+    }
+
+    // MARK: Heart rate
+
+    /// The heart rate recorded for a workout: its own, or those of the watch
+    /// sessions merged into it.
+    public func heartTraces(for workout: Workout) -> [HeartTrace] {
+        _ = revision
+        let ids = [workout.id] + merged(into: workout).map(\.id)
+        return ids.compactMap { try? store.find(HeartTrace.self, id: HeartTrace.id(for: $0)) }.filter { !$0.bpm.isEmpty }
+    }
+
+    /// Whether a merged session's file has yet to be read for its heart rate.
+    public func awaitsHeartRate(_ workout: Workout) -> Bool {
+        _ = revision
+        return merged(into: workout).contains { !hasTrace($0.id) }
+    }
+
+    func hasTrace(_ workoutID: String) -> Bool {
+        ((try? store.find(HeartTrace.self, id: HeartTrace.id(for: workoutID))) ?? nil) != nil
+    }
+
+    /// Reads the heart rate of each logged set out of the merged traces.
+    func fillHeartRates(of workoutID: String) {
+        guard let workout = workouts.first(where: { $0.id == workoutID }) else { return }
+        let traces = merged(into: workout).compactMap { (try? store.find(HeartTrace.self, id: HeartTrace.id(for: $0.id))) ?? nil }
+        let logged = sets(of: workout).filter { !$0.id.hasPrefix(workoutID + ":from:") }
+        let found = SetTiming.match(logged, traces: traces)
+        var changed: [WorkoutSet] = []
+        for var set in logged {
+            let timing = found[set.id]
+            set.averageHeartRate = timing?.average; set.peakHeartRate = timing?.peak
+            set.durationSeconds = timing?.seconds; set.restAfterSeconds = timing?.rest
+            guard set != allSets.first(where: { $0.id == set.id }) else { continue }
+            set.updatedAt = now()
+            changed.append(set)
+        }
+        guard !changed.isEmpty else { return }
+        attempt { try store.saveAll(changed) }
+        reload()
+    }
+}
+
+/// Finds when each logged set was done in what the watch recorded.
+enum SetTiming {
+    struct Timing: Equatable {
+        var average: Double?
+        var peak: Double?
+        /// Only from a set the watch timed itself.
+        var seconds: Double?
+        var rest: Double?
+    }
+
+    private struct Timed { let start: Date; let end: Date; let set: HeartTrace.TimedSet }
+
+    /// How late or early a set may be marked done after the watch says it ended.
+    static let late: TimeInterval = 90, early: TimeInterval = 30
+    /// With no set timed by the watch: the time before the mark taken as the set,
+    /// and after it, since heart rate goes on rising for a while.
+    static let before: TimeInterval = 45, after: TimeInterval = 15
+
+    static func match(_ logged: [WorkoutSet], traces: [HeartTrace]) -> [String: Timing] {
+        guard !traces.isEmpty else { return [:] }
+        let done = logged.filter { !$0.isBlank }.sorted {
+            ($0.completedAt ?? .distantPast, $0.position) < ($1.completedAt ?? .distantPast, $1.position)
+        }
+        // A "set" of ten minutes is a watch on which the set button was not pressed.
+        let timed = traces.flatMap { trace in
+            trace.sets.filter { $0.seconds >= 3 && $0.seconds <= 600 }.map {
+                Timed(start: trace.start.addingTimeInterval($0.start), end: trace.start.addingTimeInterval($0.end), set: $0)
+            }
+        }.sorted { $0.start < $1.start }
+        var out: [String: Timing] = [:]
+        func heart(_ from: Date, _ to: Date) -> (average: Double, peak: Double, seconds: Int)? {
+            traces.lazy.compactMap { $0.summary(from: from, to: to) }.first
+        }
+        func use(_ t: Timed, for set: WorkoutSet) {
+            let during = heart(t.start, t.end)
+            out[set.id] = Timing(average: during?.average, peak: during?.peak, seconds: t.set.seconds, rest: t.set.rest)
+        }
+        if let pairs = inOrder(done, timed) {
+            for (set, t) in pairs { use(t, for: set) }
+            return out
+        }
+        var used = Set<Int>(), byPair: [String: Int] = [:], previous: Date?
+        for set in done {
+            guard let mark = set.completedAt else { continue }
+            defer { previous = mark }
+            let near = timed.indices.filter {
+                !used.contains($0) && mark.timeIntervalSince(timed[$0].end) <= late && timed[$0].end.timeIntervalSince(mark) <= early
+            }.min { abs(timed[$0].end.timeIntervalSince(mark)) < abs(timed[$1].end.timeIntervalSince(mark)) }
+            // The left and right of one round are often one set on the watch.
+            if let i = near ?? set.pairID.flatMap({ byPair[$0] }) {
+                used.insert(i)
+                if let pair = set.pairID { byPair[pair] = i }
+                use(timed[i], for: set)
+                continue
+            }
+            // Sets ticked off together say nothing of when each was done.
+            if let previous, mark.timeIntervalSince(previous) < 20 { continue }
+            let from = max(mark.addingTimeInterval(-before), previous ?? .distantPast)
+            guard let during = heart(from, mark), during.seconds >= 5 else { continue }
+            out[set.id] = Timing(average: during.average, peak: heart(from, mark.addingTimeInterval(after))?.peak ?? during.peak)
+        }
+        return out
+    }
+
+    /// When the watch timed exactly as many sets as were logged, in an order that
+    /// fits, each is the one at its place, however late they were ticked off.
+    private static func inOrder(_ done: [WorkoutSet], _ timed: [Timed]) -> [(WorkoutSet, Timed)]? {
+        guard done.count >= 2, done.count == timed.count else { return nil }
+        let pairs = Array(zip(done, timed))
+        let told = pairs.filter { $0.0.reps != nil && $0.1.set.reps != nil }
+        let agree = told.filter { abs($0.0.reps! - Double($0.1.set.reps!)) <= 1 }.count
+        guard told.count * 2 >= pairs.count, agree * 10 >= told.count * 8 else { return nil }
+        guard pairs.allSatisfy({ set, t in set.completedAt.map { t.end.timeIntervalSince($0) <= early * 2 } ?? true }) else { return nil }
+        return pairs
+    }
+}

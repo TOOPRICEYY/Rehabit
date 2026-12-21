@@ -24,6 +24,7 @@ def connect(path: str | Path, read_only: bool = False) -> sqlite3.Connection:
 # leaves an older table as it is, so each is added here when missing.
 ADDED_COLUMNS = (
     ("session", "effort", "REAL"),        # how hard the session felt, 0..10
+    ("session", "merged_from", "TEXT"),   # ids of the watch sessions merged into this one, by comma
     ("set_entry", "tempo", "TEXT"),       # seconds per phase of a rep, "3-1-1-0"
     ("injury", "plan", "TEXT"),           # JSON: the limits and milestones set for it
     ("session", "counts_as", "TEXT"),     # the activity pattern the person chose for a recording

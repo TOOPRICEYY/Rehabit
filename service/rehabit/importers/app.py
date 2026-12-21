@@ -11,6 +11,8 @@ not hold is kept, so nothing is lost either.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import sqlite3
 from pathlib import Path
@@ -135,6 +137,23 @@ def _held_elsewhere(con: sqlite3.Connection, workouts: list[dict]) -> set[str]:
     return held
 
 
+def _heart_rates(raw: dict, merged: dict[str, str]) -> dict[str, list[tuple[str, bytes]]]:
+    """Each session's heart rate, one byte a second with 0 for none, under the
+    workout it was merged into if it was. One that cannot be read is left out."""
+    out: dict[str, list[tuple[str, bytes]]] = {}
+    for trace in raw.get("heartTraces", []):
+        started, text, owner = trace.get("start"), trace.get("bpm"), trace.get("workoutID")
+        if not isinstance(started, str) or not isinstance(text, str) or not isinstance(owner, str):
+            continue
+        try:
+            values = base64.b64decode(text, validate=True)
+        except (binascii.Error, ValueError):
+            continue
+        if values:
+            out.setdefault(merged.get(owner, owner), []).append((started[:19].replace("T", " "), values))
+    return out
+
+
 # Daily values that are a measurement only above zero: a count of nothing is a
 # phone left at home or a watch not worn.
 _POSITIVE = {"steps": 200_000, "step_hr_weight": 100, "resting_hr": 260, "hrv_ms": 1000, "hrv_sdnn_ms": 1000,
@@ -145,7 +164,7 @@ def import_export(con: sqlite3.Connection, path: str | Path, profile: Profile) -
     raw = json.loads(Path(path).read_text())
     if raw.get("schemaVersion", 1) > SUPPORTED_SCHEMA:
         raise ValueError("this export was written by a newer version of the app")
-    for table in ("set_entry", "session", "pain_check", "pain_expected"):
+    for table in ("set_entry", "session", "pain_check", "pain_expected", "heart_rate"):
         con.execute(f"DELETE FROM {table} WHERE source = ?", (SOURCE,))
     # The phone's own daily values are taken out and read again. They are the
     # rows with no unit: a log's own import (Garmin's daily file) writes one,
@@ -168,7 +187,18 @@ def import_export(con: sqlite3.Connection, path: str | Path, profile: Profile) -
     counts = {"sessions": 0, "sets": 0, "unmapped": 0, "skipped_sessions": 0, "in_progress": 0,
               "injuries": 0, "pain_checks": 0, "daily_metrics": 0}
     kept: set[str] = set()
+    # A watch session merged into a workout logged on the phone is counted there.
+    # Where that workout is not in the export, it stands by itself, as on the phone.
+    here = {w["id"] for w in raw.get("workouts", []) if not w.get("mergedInto") and w["id"] not in held}
+    merged = {w["id"]: w["mergedInto"] for w in raw.get("workouts", []) if w.get("mergedInto") in here}
+    parts: dict[str, list[str]] = {}
+    for part, whole in merged.items():
+        parts.setdefault(whole, []).append(part)
+    counts["merged_sessions"] = len(merged)
+    heart = _heart_rates(raw, merged)
     for w in raw.get("workouts", []):
+        if w["id"] in merged:
+            continue
         if w["id"] in held:
             counts["skipped_sessions"] += 1
             continue
@@ -186,18 +216,23 @@ def import_export(con: sqlite3.Connection, path: str | Path, profile: Profile) -
         counts_as = counts_as if counts_as in library.ACTIVITIES else ("none" if counts_as else None)
         cardio = (bool(activity_type) and activity_type != "strength_training") or counts_as in library.ACTIVITIES
         distance = _number(activity.get("distanceMeters"), 0, 1_000_000)
+        traces = heart.get(w["id"], [])
+        beats = [bpm for _, values in traces for bpm in values if 20 <= bpm <= 255]
         con.execute(
             "INSERT INTO session(id, start, end, day, kind, title, minutes, notes, source,"
-            " source_id, imported_at, effort, activity_type, distance_km, avg_hr, max_hr, counts_as, steps)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " source_id, imported_at, effort, activity_type, distance_km, avg_hr, max_hr, counts_as, steps, merged_from)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             ("app:" + w["id"], _local(w["start"]), _local(w.get("end")), w["startDay"],
              "cardio" if cardio else "gym",
              w.get("title"), _minutes(w["start"], w.get("end")), w.get("notes") or None,
              SOURCE, w["id"], db.now(), _number(w.get("effort"), 0, 10),
              activity_type if cardio else None, distance / 1000 if distance is not None else None,
-             _number(activity.get("averageHeartRate"), 20, 260),
-             _number(activity.get("maxHeartRate"), 20, 260), counts_as,
-             _number(activity.get("steps"), 0, 200_000)))
+             _number(activity.get("averageHeartRate"), 20, 260) or (round(sum(beats) / len(beats)) if beats else None),
+             _number(activity.get("maxHeartRate"), 20, 260) or max(beats, default=None), counts_as,
+             _number(activity.get("steps"), 0, 200_000), ",".join(sorted(parts.get(w["id"], []))) or None))
+        for started, values in traces:
+            con.executemany("INSERT OR REPLACE INTO heart_rate(session_id, started, second, bpm, source) VALUES (?,?,?,?,?)",
+                            (("app:" + w["id"], started, i, bpm, SOURCE) for i, bpm in enumerate(values) if 20 <= bpm <= 255))
         counts["sessions"] += 1
         expected = w.get("expectedPain") if isinstance(w.get("expectedPain"), dict) else {}
         for injury, pain in expected.items():

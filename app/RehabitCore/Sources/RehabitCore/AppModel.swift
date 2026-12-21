@@ -10,6 +10,9 @@ import Observation
 #endif
 public final class AppModel {
     public private(set) var workouts: [Workout] = []        // finished, newest first
+    /// Watch sessions merged into a workout logged here. Not in `workouts`, and
+    /// their sets not in `allSets`: the logged workout stands for them.
+    public private(set) var mergedSessions: [Workout] = []
     public private(set) var injuries: [Injury] = []
     public private(set) var checks: [PainCheck] = []
     /// Sessions to start from, the most recently used first.
@@ -139,8 +142,12 @@ public final class AppModel {
         attempt {
             let everything = try store.all(Workout.self)
             active = everything.last { $0.end == nil }
-            workouts = everything.filter { $0.end != nil }.sorted { $0.start > $1.start }
-            allSets = try store.all(WorkoutSet.self)
+            // One whose workout is gone from here stands by itself again.
+            let here = Set(everything.filter { $0.mergedInto == nil }.map(\.id))
+            mergedSessions = everything.filter { $0.mergedInto.map(here.contains) ?? false }
+            let folded = Set(mergedSessions.map(\.id))
+            workouts = everything.filter { $0.end != nil && !folded.contains($0.id) }.sorted { $0.start > $1.start }
+            allSets = try store.all(WorkoutSet.self).filter { !folded.contains($0.workoutID) }
             activeSets = active.map { a in allSets.filter { $0.workoutID == a.id }.sorted { $0.position < $1.position } } ?? []
             injuries = try store.all(Injury.self).sorted { $0.onset > $1.onset }
             checks = try store.all(PainCheck.self).sorted { $0.dueAt < $1.dueAt }
@@ -449,6 +456,7 @@ public final class AppModel {
             || allSets.contains { $0.workoutID == workout.id && !$0.isBlank && $0.planned != true }
         if workout.id == active?.id { holdRun = nil; lastMarkedDone = nil; restAdjust = nil; restSkippedFor = nil }
         attempt {
+            for part in merged(into: workout) { try store.deleteWorkout(id: part.id, at: now(), keeping: true) }
             try store.deleteWorkout(id: workout.id, at: now(), keeping: worthKeeping)
             for check in checks where check.workoutID == workout.id && !check.isAnswered {
                 try store.delete(PainCheck.self, id: check.id, at: now())
@@ -460,7 +468,10 @@ public final class AppModel {
     /// Workouts deleted on this phone in the last 30 days, newest first.
     public var recentlyDeleted: [DeletedWorkout] {
         _ = revision; _ = tick
-        return ((try? store.deletedWorkouts(at: now())) ?? []).map {
+        let deleted = (try? store.deletedWorkouts(at: now())) ?? []
+        let ids = Set(deleted.map(\.workout.id))
+        // A merged watch session was deleted with its workout and comes back with it.
+        return deleted.filter { !($0.workout.mergedInto.map(ids.contains) ?? false) }.map {
             DeletedWorkout(workout: $0.workout, sets: $0.sets.count, deletedAt: $0.deletedAt)
         }
     }
@@ -470,7 +481,11 @@ public final class AppModel {
     @discardableResult
     public func restoreWorkout(id: String) -> Bool {
         var restored = false
-        attempt { restored = try store.restoreWorkout(id: id, at: now()) }
+        attempt {
+            let parts = try store.deletedWorkouts(at: now()).filter { $0.workout.mergedInto == id }.map(\.workout.id)
+            restored = try store.restoreWorkout(id: id, at: now())
+            if restored { for part in parts { _ = try store.restoreWorkout(id: part, at: now()) } }
+        }
         reload()
         if restored { reapplyImportedSides() }
         return restored

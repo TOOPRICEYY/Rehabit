@@ -199,6 +199,6 @@ extension AppModel {
             suggestion: suggestedSession, due: checkInRound, nextRound: reminderRounds.first,
             plans: injuries.filter(\.isActive).compactMap(planGlance),
             tissues: injured, tissueLines: tissueLines(injured), recovery: recoveryReadings().filter(\.isOutsideUsual),
-            overlaps: sessionOverlaps.count + activityOverlaps.count, unreadable: unreadableCount)
+            overlaps: mergeOffers.count + otherOverlaps.count + activityOverlaps.count, unreadable: unreadableCount)
     }
 }

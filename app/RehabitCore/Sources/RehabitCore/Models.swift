@@ -169,6 +169,9 @@ public struct Workout: Record, Equatable {
     /// could not be named for certain: its sets stay spread from totals and the
     /// file is not read again. Nil when not read, or read and named.
     public var garminSetsChecked: Bool?
+    /// For a session from a watch: the logged workout it was merged into, by id.
+    /// While that workout is here this one is not shown or counted by itself.
+    public var mergedInto: String?
     public var updatedAt: Date
     public var parentID: String? { nil }
     public var day: Day? { startDay }
@@ -521,6 +524,9 @@ public struct Profile: Codable, Equatable, Sendable {
     /// The one Garmin read that went back 90 days to replace strength sets made
     /// up from totals with the sets as recorded has been done.
     public var garminSetsBackfilled = false
+    /// Merge a watch's strength session into the workout logged at the same time
+    /// without asking, when the watch has no exercise the log does not.
+    public var mergesWatchSessions = false
     public init(bodyweightKg: Double? = nil, unit: WeightUnit = .lb, dailyCheckIn: Bool = true, morningHour: Int = 8,
                 defaultRestSeconds: Int = 120, restSeconds: [String: Int] = [:], exerciseNotes: [String: String] = [:],
                 askEffort: Bool = true) {
@@ -532,7 +538,7 @@ public struct Profile: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case bodyweightKg, unit, dailyCheckIn, morningHour, defaultRestSeconds, restSeconds, exerciseNotes, askEffort
-        case garminSetsBackfilled
+        case garminSetsBackfilled, mergesWatchSessions
     }
 
     /// An unrecognised unit falls back to pounds; it must not cost the body weight.
@@ -547,5 +553,6 @@ public struct Profile: Codable, Equatable, Sendable {
         exerciseNotes = (try? c.decodeIfPresent([String: String].self, forKey: .exerciseNotes)) ?? [:]
         askEffort = (try? c.decodeIfPresent(Bool.self, forKey: .askEffort)) ?? true
         garminSetsBackfilled = (try? c.decodeIfPresent(Bool.self, forKey: .garminSetsBackfilled)) ?? false
+        mergesWatchSessions = (try? c.decodeIfPresent(Bool.self, forKey: .mergesWatchSessions)) ?? false
     }
 }

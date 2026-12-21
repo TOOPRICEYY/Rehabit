@@ -34,18 +34,19 @@ public struct Snapshot: Codable, Sendable {
     public var injuries: [Injury]
     public var painChecks: [PainCheck]
     public var routines: [Routine] = []
+    public var heartTraces: [HeartTrace] = []
     public var dailyMetrics: [DailyMetric]
     public var tombstones: [Tombstone]
     public var unreadable: [RawRecord] = []
 
     public init(schemaVersion: Int = Snapshot.currentSchemaVersion, exportedAt: Date, profile: Profile,
                 profileUpdatedAt: Date? = nil, workouts: [Workout], sets: [WorkoutSet], injuries: [Injury],
-                painChecks: [PainCheck], routines: [Routine] = [], dailyMetrics: [DailyMetric],
+                painChecks: [PainCheck], routines: [Routine] = [], heartTraces: [HeartTrace] = [], dailyMetrics: [DailyMetric],
                 tombstones: [Tombstone], unreadable: [RawRecord] = []) {
         self.schemaVersion = schemaVersion; self.exportedAt = exportedAt; self.profile = profile
         self.profileUpdatedAt = profileUpdatedAt; self.workouts = workouts; self.sets = sets
         self.injuries = injuries; self.painChecks = painChecks; self.routines = routines
-        self.dailyMetrics = dailyMetrics
+        self.heartTraces = heartTraces; self.dailyMetrics = dailyMetrics
         self.tombstones = tombstones; self.unreadable = unreadable
     }
 }
@@ -143,6 +144,7 @@ public final class Store {
     }()
     /// Which record is the parent of which, for the rule that nothing outlives its parent.
     private static let parents = [(child: WorkoutSet.kind, parent: Workout.kind),
+                                  (child: HeartTrace.kind, parent: Workout.kind),
                                   (child: PainCheck.kind, parent: Injury.kind)]
 
     public init(path: String) throws {
@@ -283,6 +285,7 @@ public final class Store {
     public func unreadable() throws -> [RawRecord] {
         try load(Workout.self).unreadable + load(WorkoutSet.self).unreadable
             + load(Injury.self).unreadable + load(PainCheck.self).unreadable + load(Routine.self).unreadable
+            + load(HeartTrace.self).unreadable
     }
 
     /// Marks a record deleted. The row stays as a tombstone. Deleting something
@@ -305,9 +308,9 @@ public final class Store {
             try db.run("""
                 INSERT OR REPLACE INTO trash(kind, id, workout_id, body, deleted_at)
                 SELECT kind, id, ?, body, ? FROM record
-                WHERE deleted = 0 AND ((kind = ? AND id = ?) OR (kind = ? AND parent_id = ?))
+                WHERE deleted = 0 AND ((kind = ? AND id = ?) OR (kind IN (?, ?) AND parent_id = ?))
                 """, [.text(id), .integer(Stamp.millis(time)), .text(Workout.kind), .text(id),
-                      .text(WorkoutSet.kind), .text(id)])
+                      .text(WorkoutSet.kind), .text(HeartTrace.kind), .text(id)])
         }
         try delete(Workout.self, id: id, at: time)
     }
@@ -343,6 +346,11 @@ public final class Store {
             for var set in held.sets {
                 set.updatedAt = time
                 try save(set)
+            }
+            for r in try db.run("SELECT body FROM trash WHERE kind = ? AND workout_id = ?", [.text(HeartTrace.kind), .text(id)]) {
+                guard var trace = decode(HeartTrace.self, r["body"]?.string) else { continue }
+                trace.updatedAt = time
+                try save(trace)
             }
             try db.run("DELETE FROM trash WHERE workout_id = ?", [.text(id)])
         }
@@ -443,12 +451,13 @@ public final class Store {
             }
         let workouts = try load(Workout.self), sets = try load(WorkoutSet.self)
         let injuries = try load(Injury.self), checks = try load(PainCheck.self), routines = try load(Routine.self)
+        let traces = try load(HeartTrace.self)
         return Snapshot(exportedAt: time, profile: profile, profileUpdatedAt: profileUpdatedAt,
                         workouts: workouts.records, sets: sets.records, injuries: injuries.records,
-                        painChecks: checks.records, routines: routines.records,
+                        painChecks: checks.records, routines: routines.records, heartTraces: traces.records,
                         dailyMetrics: try dailyMetrics(), tombstones: tombstones,
                         unreadable: workouts.unreadable + sets.unreadable + injuries.unreadable + checks.unreadable
-                            + routines.unreadable)
+                            + routines.unreadable + traces.unreadable)
     }
 
     public func snapshotJSON(at time: Date = Date()) throws -> Data {
@@ -504,11 +513,12 @@ public final class Store {
         let injuries = records("injuries", Injury.self, parentKey: nil, dayKey: "onset")
         let checks = records("painChecks", PainCheck.self, parentKey: "injuryID", dayKey: "dueDay")
         let routines = records("routines", Routine.self, parentKey: nil, dayKey: "day")
+        let traces = records("heartTraces", HeartTrace.self, parentKey: "workoutID", dayKey: "workoutDay")
         return Snapshot(schemaVersion: version,
                         exportedAt: try part("exportedAt", Date.self) ?? Date(timeIntervalSince1970: 0),
                         profile: try part("profile", Profile.self) ?? Profile(),
                         profileUpdatedAt: try part("profileUpdatedAt", Date.self),
-                        workouts: workouts, sets: sets, injuries: injuries, painChecks: checks, routines: routines,
+                        workouts: workouts, sets: sets, injuries: injuries, painChecks: checks, routines: routines, heartTraces: traces,
                         dailyMetrics: try part("dailyMetrics", [DailyMetric].self) ?? [],
                         tombstones: try part("tombstones", [Snapshot.Tombstone].self) ?? [],
                         unreadable: unreadable)
@@ -577,6 +587,7 @@ public final class Store {
             }
             try take(checks)
             try take(other.routines)
+            try take(other.heartTraces)
             for raw in other.unreadable {
                 let updated = Stamp.millis(raw.updatedAt)
                 if try arrivingWins(kind: raw.kind, id: raw.id, updated: updated, deleted: false, body: raw.body) {

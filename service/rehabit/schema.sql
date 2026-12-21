@@ -77,6 +77,17 @@ CREATE TABLE IF NOT EXISTS set_entry (
 CREATE INDEX IF NOT EXISTS set_day ON set_entry(day);
 CREATE INDEX IF NOT EXISTS set_exercise ON set_entry(exercise_id, day);
 
+-- Heart rate a watch recorded during a session, one row for each second it has.
+-- `second` counts from `started`, in the time zone of session.start.
+CREATE TABLE IF NOT EXISTS heart_rate (
+  session_id TEXT NOT NULL,
+  started TEXT NOT NULL,
+  second INTEGER NOT NULL,
+  bpm INTEGER NOT NULL,
+  source TEXT NOT NULL,
+  PRIMARY KEY (session_id, started, second)
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS injury (
   id TEXT PRIMARY KEY,
   label TEXT NOT NULL,

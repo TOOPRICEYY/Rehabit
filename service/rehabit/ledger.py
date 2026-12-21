@@ -197,7 +197,7 @@ def activity_doses(con: sqlite3.Connection, settings: Settings = Settings()) -> 
     resting = {_d(r[0]): r[1] for r in con.execute(
         "SELECT day, MIN(value) FROM daily_metric WHERE metric = 'resting_hr' AND value > 0 GROUP BY day")}
     top = observed_max_hr([r[0] for r in con.execute(
-        "SELECT max_hr FROM session WHERE max_hr IS NOT NULL")], settings)
+        "SELECT max_hr FROM session WHERE max_hr IS NOT NULL AND kind != 'gym'")], settings)
     out = []
     for r in con.execute(
             "SELECT day, activity_type, title, minutes, avg_hr, counts_as, steps FROM session"
