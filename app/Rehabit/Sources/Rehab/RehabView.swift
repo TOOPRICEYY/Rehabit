@@ -39,19 +39,6 @@ struct RehabView: View {
                         NavigationLink { InjuryDetailView(injuryID: injury.id) } label: { InjuryCard(injury: injury) }
                             .buttonStyle(.plain)
                     }
-                    if active.count > 1 {
-                        NavigationLink { AllSitesView() } label: {
-                            DashboardCard {
-                                HStack {
-                                    Label("Pain and load, every site", systemImage: "chart.xyaxis.line")
-                                    Spacer()
-                                    Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.tertiary)
-                                }
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("all-sites-link")
-                    }
                     if !resolved.isEmpty {
                         DashboardCard {
                             DisclosureGroup("Resolved (\(resolved.count))", isExpanded: $showResolved) {
@@ -76,6 +63,19 @@ struct RehabView: View {
                                 .padding(.top, 6)
                             }
                         }
+                    }
+                    if active.count > 1 {
+                        NavigationLink { AllSitesView() } label: {
+                            DashboardCard {
+                                HStack {
+                                    Label("Pain and load, every site", systemImage: "chart.xyaxis.line")
+                                    Spacer()
+                                    Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.tertiary)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("all-sites-link")
                     }
                 }
                 .padding(16)
