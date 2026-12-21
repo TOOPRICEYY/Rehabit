@@ -160,6 +160,10 @@ public struct Workout: Record, Equatable {
     /// For a session from a watch that was not strength training (a run, a
     /// ride, a walk): what kind it was and its totals. Such a session has no sets.
     public var activity: ActivitySummary?
+    /// A Garmin strength session whose recorded file was read but whose sets
+    /// could not be named for certain: its sets stay spread from totals and the
+    /// file is not read again. Nil when not read, or read and named.
+    public var garminSetsChecked: Bool?
     public var updatedAt: Date
     public var parentID: String? { nil }
     public var day: Day? { startDay }

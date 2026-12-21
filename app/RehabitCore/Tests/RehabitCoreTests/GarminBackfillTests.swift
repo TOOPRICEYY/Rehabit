@@ -70,4 +70,42 @@ final class GarminBackfillTests: XCTestCase {
         XCTAssertFalse(fake.asked.contains { $0.url.contains("startDate=2026-08-20") })
         XCTAssertFalse(fake.asked.contains { $0.url.contains("/download-service/") })
     }
+
+    /// A file that could not be downloaded is tried again on the next read, even
+    /// once the session is older than the usual window; one read but impossible to
+    /// name is marked and never downloaded again.
+    @MainActor
+    func testUnavailableIsRetriedAndUnmatchedIsNot() async throws {
+        let fake = FakeGarmin(expires: clock.timeIntervalSince1970 + 86_400)
+        fake.answers = [("activitylist-service", listing)]
+        let time = clock
+        let client = GarminClient(apiKey: "key", transport: fake, now: { time })
+        let m = AppModel(store: try Store(path: ":memory:"), zone: zone, now: { [clock] in clock })
+
+        // First read: Garmin refuses every file. Both sessions keep spread sets.
+        _ = await m.importGarminWorkouts(from: client, days: 14)
+        XCTAssertTrue(m.workouts.flatMap { m.sets(of: $0) }.allSatisfy(\.isEstimate))
+        XCTAssertEqual(fake.asked.filter { $0.url.contains("/download-service/") }.count, 1, "stops at the first refusal")
+        XCTAssertTrue(m.profile.garminSetsBackfilled)
+
+        // Second read: the older session's file can be named; the newer one's file is
+        // something else (a file with no sets in it), so it cannot be named.
+        fake.files = [("/download-service/files/activity/101", GarminFitTests.deflated),
+                      ("/download-service/files/activity/102", GarminFitTests.stored.prefix(40).map { $0 })]
+        fake.asked = []
+        let second = await m.importGarminWorkouts(from: client, days: 14)
+        XCTAssertTrue(fake.asked.contains { $0.url.contains("startDate=2026-08-20") }, "reaches back while sessions wait")
+        XCTAssertEqual(second?.workoutsUpdated, 1)
+        let older = try XCTUnwrap(m.workouts.first { $0.startDay == Day("2026-10-20")! })
+        XCTAssertEqual(m.sets(of: older).map(\.reps), [6, 9, 8, 8])
+        let newer = try XCTUnwrap(m.workouts.first { $0.startDay == Day("2026-11-15")! })
+        XCTAssertEqual(newer.garminSetsChecked, true)
+        XCTAssertTrue(m.sets(of: newer).allSatisfy(\.isEstimate))
+
+        // Third read: nothing waits, so the usual window and no downloads.
+        fake.asked = []
+        _ = await m.importGarminWorkouts(from: client, days: 14)
+        XCTAssertFalse(fake.asked.contains { $0.url.contains("startDate=2026-08-20") })
+        XCTAssertFalse(fake.asked.contains { $0.url.contains("/download-service/") })
+    }
 }

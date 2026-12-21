@@ -99,10 +99,28 @@ public actor GarminClient {
     /// The sets of a strength session as the watch recorded them, named from
     /// its per-exercise totals. Nil when the file cannot be read or the names
     /// cannot be matched to the sets with certainty.
+    /// What reading a strength session's file gave.
+    enum FileSets {
+        case recorded([ImportedSet])
+        /// The file was read, but its sets cannot be named with certainty: trying again will not help.
+        case unmatched
+        /// The file could not be downloaded or read: worth trying again later.
+        case unavailable
+    }
+
+    func readSets(activityID: String, totals: [GarminSets.Totals], unit: WeightUnit) async -> FileSets {
+        guard let blob = try? await file("/download-service/files/activity/\(activityID)") else { return .unavailable }
+        guard let fit = try? FitDecoder.decode(blob) else { return .unmatched }
+        guard let sets = Self.named(GarminSets.recorded(fit), totals: totals, unit: unit) else { return .unmatched }
+        return .recorded(sets)
+    }
+
     func recordedSets(activityID: String, totals: [GarminSets.Totals], unit: WeightUnit) async -> [ImportedSet]? {
-        guard let blob = try? await file("/download-service/files/activity/\(activityID)"),
-              let fit = try? FitDecoder.decode(blob) else { return nil }
-        let recorded = GarminSets.recorded(fit)
+        if case .recorded(let sets) = await readSets(activityID: activityID, totals: totals, unit: unit) { return sets }
+        return nil
+    }
+
+    static func named(_ recorded: [GarminSets.Recorded], totals: [GarminSets.Totals], unit: WeightUnit) -> [ImportedSet]? {
         guard let names = GarminSets.names(for: recorded, totals: totals) else { return nil }
         // A cardio block timed inside a strength session (a bike, say) has no reps and no weight: not a set.
         return zip(recorded, names).filter { ($0.0.reps ?? 0) > 0 || ($0.0.weightKg ?? 0) > 0 }.map { set, code in
@@ -116,6 +134,9 @@ public actor GarminClient {
                                peakHeartRate: set.peakHR, restAfterSeconds: set.restAfter)
         }
     }
+
+    /// Strength-session files read in one Garmin refresh at most.
+    public static let downloadsPerRead = 15
 
     /// Whole plates and dumbbells: the nearest half pound, or tenth of a kilogram.
     static func rounded(_ kg: Double, _ unit: WeightUnit) -> Double {
@@ -202,8 +223,12 @@ public actor GarminClient {
     /// `needsSets` says which strength sessions (by Garmin id) still need their
     /// sets as recorded; for the others the original file is not downloaded.
     public func workouts(from: Day, through: Day, zone: TimeZone, unit: WeightUnit,
-                         needsSets: (String) -> Bool = { _ in true }) async throws -> [ImportedWorkout] {
+                         needsSets: (String) -> Bool = { _ in true },
+                         maxDownloads: Int = .max) async throws -> [ImportedWorkout] {
         var out: [ImportedWorkout] = [], offset = 0
+        // Files are downloaded a few at a time, and not at all once one fails:
+        // a burst of downloads can be refused, and the rest wait for the next read.
+        var downloads = 0, downloadsFailed = false
         let page = 100
         while true {
             let path = "/activitylist-service/activities/search/activities?start=\(offset)&limit=\(page)&startDate=\(from)&endDate=\(through)"
@@ -248,10 +273,16 @@ public actor GarminClient {
                                              maxWeightGrams: GarminClient.number(GarminClient.dict(x, "maxWeight")))
                 }
                 let sourceID = String(Int64(id))
-                if needsSets(sourceID), let recorded = await recordedSets(activityID: sourceID, totals: totals, unit: unit) {
-                    workout.sets = recorded
-                    out.append(workout)
-                    continue
+                if needsSets(sourceID), !downloadsFailed, downloads < maxDownloads {
+                    downloads += 1
+                    switch await readSets(activityID: sourceID, totals: totals, unit: unit) {
+                    case .recorded(let sets):
+                        workout.sets = sets
+                        out.append(workout)
+                        continue
+                    case .unmatched: workout.setsChecked = true
+                    case .unavailable: downloadsFailed = true
+                    }
                 }
                 // No sets as recorded: spread the totals, and say they are estimates.
                 for exercise in summaries {
@@ -309,29 +340,33 @@ extension AppModel {
     @MainActor
     public func importGarminWorkouts(from client: GarminClient, days: Int = 90) async -> ImportSummary? {
         let today = Day(now(), in: zone)
-        // Once, after per-set reading arrived: go back 90 days so strength sessions
-        // read from totals get their sets as recorded. Only those sessions' files are downloaded.
-        let backfill = !profile.garminSetsBackfilled
-        let days = backfill ? max(days, 90) : days
+        // Strength sessions still holding sets spread from totals, whose file has
+        // not yet been read to a definite answer, are read again; while any of
+        // the last 90 days remain, the read reaches back that far.
+        let present = Dictionary(grouping: allSets.filter { $0.workoutID.hasPrefix(GarminSource.sourceName + ":") }, by: \.workoutID)
+        let byID = Dictionary(workouts.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        func waiting(_ id: String) -> Bool {
+            guard let workout = byID[id], workout.garminSetsChecked != true, let sets = present[id], !sets.isEmpty else { return false }
+            return sets.allSatisfy(\.isEstimate)
+        }
+        let backlog = byID.keys.contains { waiting($0) && today.days(since: byID[$0]!.startDay) < 90 }
+        let days = backlog || !profile.garminSetsBackfilled ? max(days, 90) : days
         do {
-            // Sessions already here with sets as recorded (or edited, or deleted) need no file;
-            // new ones and those still holding made-up sets do.
-            let present = Dictionary(grouping: allSets.filter { $0.workoutID.hasPrefix(GarminSource.sourceName + ":") }, by: \.workoutID)
-            let live = Set(workouts.map(\.id))
             let found = try await client.workouts(from: today.adding(-days), through: today,
-                                                  zone: zone, unit: profile.unit) { sourceID in
+                                                  zone: zone, unit: profile.unit, needsSets: { sourceID in
                 let id = AppModel.importID(source: GarminSource.sourceName, sourceID: sourceID)
-                guard live.contains(id) else { return !((try? self.store.isDeleted(Workout.self, id: id)) ?? false) }
-                return (present[id] ?? []).allSatisfy { $0.estimated == true || $0.notes.hasPrefix("From Garmin totals") }
-            }
+                guard byID[id] != nil else { return !((try? self.store.isDeleted(Workout.self, id: id)) ?? false) }
+                return waiting(id)
+            }, maxDownloads: GarminClient.downloadsPerRead)
             // The watch does not record which side a set was done on, and a
             // one-sided injury says nothing about it: the watch may hold either side.
             let summary = importWorkouts(found, source: GarminSource.sourceName, inferSide: false)
-            if backfill { var p = profile; p.garminSetsBackfilled = true; profile = p }
+            if !profile.garminSetsBackfilled { var p = profile; p.garminSetsBackfilled = true; profile = p }
             return summary
         } catch {
             lastError = String(describing: error)
             return nil
         }
     }
+
 }

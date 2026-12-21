@@ -12,6 +12,9 @@ public struct ImportedWorkout: Equatable, Sendable {
     public var sets: [ImportedSet]
     /// A session that was not strength training, with its totals and no sets.
     public var activity: ActivitySummary?
+    /// Its recorded file was read but the sets could not be named: its sets are
+    /// spread from totals and need not be read again.
+    public var setsChecked = false
     /// The date it was done on where it was done, when the source says. Nil:
     /// the date of `start` on this phone's now().
     public var day: Day?
@@ -371,6 +374,7 @@ extension AppModel {
                 if let day = item.day { workout.startDay = day }
                 workout.activity = item.activity
                 workout.activity?.sourceTitle = item.title
+                if item.setsChecked { workout.garminSetsChecked = true }
                 var sets: [WorkoutSet] = [], inferred = 0
                 for (position, s) in item.sets.enumerated() {
                     let match = ExerciseMatcher.entry(for: s.exercise, in: library)
@@ -408,6 +412,11 @@ extension AppModel {
                     // Read again now that the watch's own sets are known: they replace the made-up ones.
                     summary.workoutsUpdated += 1
                     summary.setsAdded += sets.count
+                } else if item.setsChecked, var known = workouts.first(where: { $0.id == id }), known.garminSetsChecked != true {
+                    // Read to the end without names: not read again.
+                    known.garminSetsChecked = true
+                    update(known)
+                    summary.workoutsSkipped += 1
                 } else if let fresh = item.activity, let changed = refreshed(id: id, title: item.title, activity: fresh) {
                     update(changed)
                     summary.activitiesUpdated += 1
