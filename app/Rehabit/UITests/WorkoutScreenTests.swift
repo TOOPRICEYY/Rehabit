@@ -32,7 +32,10 @@ final class WorkoutScreenTests: XCTestCase {
     private func walk(_ app: XCUIApplication, _ tag: String) {
         shot("\(tag)-01-top")
         // The card menu from the triple-dot button.
-        app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Options for Single-Leg Extension (Machine)'")).firstMatch.tap()
+        // The expected-pain row above the first card pushes this one down.
+        let options = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Options for Single-Leg Extension (Machine)'")).firstMatch
+        app.scrollClear(options)
+        options.tap()
         sleep(1)
         shot("\(tag)-02-card-menu")
         closeMenu(app)
@@ -87,7 +90,9 @@ final class WorkoutScreenTests: XCTestCase {
     func testSideSwitch() {
         let app = launch()
         func choose(_ from: String, _ to: String) {
-            app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Sides: " + from)).firstMatch.tap()
+            let sides = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Sides: " + from)).firstMatch
+            app.scrollClear(sides)
+            sides.tap()
             let option = app.buttons[to].firstMatch
             XCTAssertTrue(option.waitForExistence(timeout: 3), to)
             option.tap()
