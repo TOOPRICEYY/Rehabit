@@ -548,7 +548,7 @@ extension AppModel {
                                 unit: top.set.loadUnit, convention: top.set.convention,
                                 isStep: reference.isFirstSinceStrain
                                     || reference.lastDone.map { top.ledger.day.days(since: $0) > ledger.settings.referenceWindowDays } ?? false
-                                    || (reference.kg.map { (top.ledger.loadKg ?? 0) > $0 * advisor.thresholds.intensityJump } ?? false),
+                                    || (reference.isAverage ? false : reference.kg.map { (top.ledger.loadKg ?? 0) > $0 * advisor.thresholds.intensityJump } ?? false),
                                 gapDays: reference.lastDone.map { top.ledger.day.days(since: $0) },
                                 window: ledger.settings.referenceWindowDays)
         }
@@ -581,14 +581,14 @@ public struct LoadStepLine: Equatable, Sendable, Identifiable {
         var parts: [String] = []
         if let best = reference.kg, let day = reference.day {
             let name = reference.strain.map { "Best since \($0.label) (\($0.onset.readable))" } ?? "\(window)-day best"
-            parts.append("\(name): \(plain(best))\(whole), \(day.readable)")
+            parts.append("\(name): \(reference.isAverage ? "at least " : "")\(plain(best))\(whole), \(day.readable)\(reference.isAverage ? " (the watch gave an average)" : "")")
             if let top = topKg {
                 let share = Int(((top / best - 1) * 100).rounded())
                 if abs(top - best) < 0.05 { parts.append("The heaviest set here is the same") }
                 else { parts.append("The heaviest set here is \(plain(abs(top - best))) \(top > best ? "above" : "below") it (\(abs(share))%)") }
             }
         } else if let gap = gapDays, gap > window {
-            parts.append("First time in \(gap) days")
+            parts.append(reference.recordBroke ? "First time on record since \(reference.lastDone?.readable ?? "")" : "First time in \(gap) days")
         } else if reference.isFirstSinceStrain, let strain = reference.strain {
             parts.append("First time since \(strain.label) (\(strain.onset.readable))")
         } else if reference.lastDone != nil {

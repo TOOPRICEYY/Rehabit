@@ -35,7 +35,7 @@ public struct AdvisorThresholds: Sendable {
     public init() {}
 }
 
-/// What a load is compared with: the heaviest measured load of the exercise on
+/// What a load is compared with: the heaviest load on record of the exercise on
 /// that side in the 28 days before, or, when a tissue it loads was strained in
 /// that time, since the strain. A load the site took before it was hurt says
 /// little about what it takes now, and the load of the day itself least of all.
@@ -43,10 +43,16 @@ public struct LoadReference: Equatable, Sendable {
     public let kg: Double?
     /// The last day `kg` was lifted.
     public let day: Day?
+    /// `kg` is a watch's average, so the heaviest set that day was at least this.
+    /// It can show that a load is not new, and is nothing to be a step from.
+    public var isAverage = false
     /// The strain the comparison starts after, if there was one.
     public let strain: Injury?
     /// The last day the exercise was done on this side at all, measured or not.
     public let lastDone: Day?
+    /// Nothing at all was recorded for a long stretch since `lastDone`, so it may
+    /// have been done without a record.
+    public var recordBroke = false
     /// Not done since the strain.
     public var isFirstSinceStrain: Bool {
         guard let strain, let lastDone else { return false }
@@ -83,12 +89,23 @@ public struct Advisor: Sendable {
         let from = candidate.day.adding(-ledger.settings.referenceWindowDays)
         // From the start of the window, or the day after the strain.
         let start = strain.map { max(from, $0.onset.adding(1)) } ?? from
-        let measured = earlier.filter {
-            $0.side == candidate.side && !$0.estimated && ($0.loadKg ?? 0) > 0 && $0.day >= start
+        let loads = earlier.filter {
+            ($0.side == candidate.side || ($0.side == .both && $0.perHand && candidate.perHand))
+                && ($0.loadKg ?? 0) > 0 && $0.day >= start
         }
-        let best = measured.max { ($0.loadKg ?? 0, $0.day) < ($1.loadKg ?? 0, $1.day) }
-        return LoadReference(kg: best?.loadKg, day: best?.day, strain: strain,
-                             lastDone: earlier.filter { Advisor.overlap($0.side, candidate.side) }.map(\.day).max())
+        // At one load a measured set says more than an average.
+        let best = loads.max { ($0.loadKg ?? 0, $0.estimated ? 0 : 1, $0.day) < ($1.loadKg ?? 0, $1.estimated ? 0 : 1, $1.day) }
+        let lastDone = earlier.filter { Advisor.overlap($0.side, candidate.side) }.map(\.day).max()
+        return LoadReference(kg: best?.loadKg, day: best?.day, isAverage: best?.estimated ?? false, strain: strain, lastDone: lastDone,
+                             recordBroke: lastDone.map { recordBroke(from: $0, to: candidate.day, history) } ?? false)
+    }
+
+    /// Whether nothing at all was recorded for longer than `recordGapDays` between two days.
+    private func recordBroke(from: Day, to: Day, _ history: [LedgerSet]) -> Bool {
+        let limit = ledger.settings.recordGapDays
+        guard to.days(since: from) > limit else { return false }
+        let days = Set(history.lazy.map(\.day).filter { $0 >= from && $0 < to }).sorted() + [to]
+        return zip(days, days.dropFirst()).contains { $1.days(since: $0) > limit }
     }
 
     /// `earlierTodayKg` is the heaviest set of the same exercise and side done
@@ -105,14 +122,16 @@ public struct Advisor: Sendable {
         let gap = reference.lastDone.map { candidate.day.days(since: $0) }
 
         if let gap, gap > window {
-            out.append(Advice(kind: .firstTime, detail: "First time in \(gap) days", amount: Double(gap)))
+            let said = reference.recordBroke ? "First time on record since \(reference.lastDone?.readable ?? "")" : "First time in \(gap) days"
+            out.append(Advice(kind: .firstTime, detail: said, amount: Double(gap)))
         } else if let gap, reference.isFirstSinceStrain, let strain = reference.strain {
             out.append(Advice(kind: .firstTime, detail: "First time since \(strain.label) (\(strain.onset.readable))",
                               amount: Double(gap)))
         }
         if let load = candidate.loadKg, load > 0 {
             let today = earlierTodayKg.flatMap { $0 > 0 ? $0 : nil }
-            if let best = [reference.kg, today].compactMap({ $0 }).max(), load > best * t.intensityJump {
+            let average = reference.isAverage && (reference.kg ?? 0) > (today ?? 0)
+            if !average, let best = [reference.kg, today].compactMap({ $0 }).max(), load > best * t.intensityJump {
                 let percent = Int(((load / best - 1) * 100).rounded())
                 let against = best > (reference.kg ?? 0) ? "the heaviest before it today"
                     : reference.strain.map { "the heaviest since \($0.label) (\($0.onset.readable))" } ?? "the heaviest in the last 28 days"

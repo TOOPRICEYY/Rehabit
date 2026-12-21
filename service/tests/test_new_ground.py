@@ -177,6 +177,84 @@ def test_another_name_for_an_exercise_is_not_a_first_time_and_its_loads_count(co
     _press(con, 9, 30, name="Dumbbell Bench Press")
     _press(con, 16, 35, name="Bench Press (Dumbbell)")
     _run(con)
-    assert [x[0] for x in _found(con, "first_time")] == [_at(0).isoformat()]
+    assert _found(con, "first_time") == []
     assert _found(con, "intensity_jump")[-1] == (
         _at(16).isoformat(), "right", "Bench Press (Dumbbell) (right) at 35 lb, 1.17 times the heaviest of the 28 days before (30 lb)")
+
+
+# What the record cannot say ------------------------------------------------------
+
+def test_an_average_shows_a_load_is_not_new_but_is_nothing_to_step_from(con):
+    _press(con, -8, 30)
+    _press(con, 0, 35)
+    con.execute("UPDATE set_entry SET granularity = 'estimated' WHERE day = ?", (DAY.isoformat(),))
+    _press(con, 9, 35)
+    _press(con, 12, 45)
+    _run(con)
+    # The step was on the day of the average, not the next time 35 lb was lifted.
+    # 45 lb is a step from the measured 35 lb.
+    assert _found(con, "intensity_jump") == [
+        (_at(0).isoformat(), "right", "Dumbbell Press (right) at least 35 lb, 1.17 times the heaviest of the 28 days before (30 lb)"),
+        (_at(12).isoformat(), "right", "Dumbbell Press (right) at 45 lb, 1.29 times the heaviest of the 28 days before (35 lb)")]
+
+
+def test_a_dumbbell_in_each_hand_counts_for_one_arm(con):
+    _press(con, -8, 30)
+    _press(con, 0, 35, side="both")
+    _press(con, 5, 35)
+    con.execute("UPDATE set_entry SET load_convention = 'per_hand'")
+    _run(con)
+    assert [x for x in _found(con, "intensity_jump") if x[1] == "right"] == []
+    con.execute("UPDATE set_entry SET load_convention = 'total'")          # a bar in two hands is not that load on one
+    _run(con)
+    assert [x[0] for x in _found(con, "intensity_jump") if x[1] == "right"] == [_at(5).isoformat()]
+
+
+def test_the_first_weeks_after_a_gap_in_the_record_are_no_first_times(con):
+    _press(con, -900, 60)
+    _press(con, 0, 20)
+    _press(con, 10, 20, side="left")
+    _press(con, 40, 20, name="Dumbbell Press")
+    _press(con, 41, 20, name="Leg Press", side="both")
+    _press(con, -899, 100, name="Leg Press", side="both")
+    _run(con)
+    assert _found(con, "first_time") == [
+        (_at(40).isoformat(), "right", "Dumbbell Press (right): first time in 40 days"),
+        (_at(41).isoformat(), "both", f"Leg Press: first time on record since {_at(-899):%b} {_at(-899).day}, {_at(-899).year}")]
+    assert [x for x in _found(con, "layoff_no_step_back") if x[0] == DAY.isoformat()] == []
+
+
+def test_replay_does_not_read_an_unrecorded_stretch_as_quiet(con):
+    for days in (-900, -893, -886):
+        _press(con, days, 40)
+    for days in range(0, 120, 7):
+        _press(con, days, 20)
+    _strain(con, -300, label="Unrecorded")
+    _strain(con, 10, label="Partly")
+    _strain(con, 100, label="Recorded")
+    _run(con)
+    by = {r["injury"]: r for r in replay.replay(con)}
+    none, partly, full = by["Unrecorded"], by["Partly"], by["Recorded"]
+    assert (none["coverage"], partly["coverage"], full["coverage"]) == ("none", "partial", "full")
+    assert none["kinds"]["intensity_jump"]["count"] is None and not none["kinds"]["intensity_jump"]["measured"]
+    assert not partly["kinds"]["first_time"]["measured"]
+    assert full["kinds"]["intensity_jump"] == {**full["kinds"]["intensity_jump"], "count": 0, "measured": True}
+    # Chance is counted in recorded stretches only: 120 days less the first 28.
+    assert 0 < full["comparison_windows"] <= 13
+    assert "no session on record in it" in replay.format_report(list(by.values()))
+
+
+def test_a_long_session_is_set_beside_an_injury_of_what_it_loads(con):
+    def session(days, minutes, title, counts_as=None):
+        con.execute("INSERT INTO session(id, start, day, kind, title, activity_type, minutes, source, source_id, imported_at, counts_as)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,?,?)", (f"a{days}", f"{_at(days)} 18:00", _at(days).isoformat(), "cardio", title,
+                                                      "indoor_cardio", minutes, "test", f"a{days}", "now", counts_as))
+    for days in range(0, 70, 7):
+        session(days, 13, "Cardio")
+    session(71, 67, "Cardio", "pickleball")
+    _strain(con, 71, tissues=("calf",), label="Right calf strain")
+    _run(con)
+    assert replay.replay(con)[0]["kinds"]["session_jump"]["count"] == 1
+    con.execute("UPDATE session SET counts_as = NULL")                     # nobody has said what it was
+    _run(con)
+    assert replay.replay(con)[0]["kinds"]["session_jump"]["count"] == 0

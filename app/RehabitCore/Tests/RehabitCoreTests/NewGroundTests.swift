@@ -88,7 +88,7 @@ final class NewGroundTests: XCTestCase {
 
     // MARK: Gaps
 
-    func testAnEstimatedSessionEndsAGapThoughItGivesNoLoad() async throws {
+    func testAnEstimatedSessionEndsAGapAndItsLoadIsAFloor() async throws {
         let m = try model()
         try session(m, back: 26, "Seated Row (Cable)", [70], side: .both)
         let start = day(4)
@@ -101,8 +101,8 @@ final class NewGroundTests: XCTestCase {
         let kinds = m.advice(for: set).map(\.kind)
         XCTAssertFalse(kinds.contains(.layoff), "a layoff of 26 days, with a session 4 days ago")
         XCTAssertFalse(kinds.contains(.firstTime)); XCTAssertFalse(kinds.contains(.intensityJump))
-        // The average is still no best: the 70 lifted is.
-        XCTAssertTrue(try XCTUnwrap(m.loadSteps(for: m.block("Seated Row (Cable)")).first?.text).hasPrefix("28-day best: 70 lb"))
+        // An average of 90 means a set of at least 90, so 70 is not the best.
+        XCTAssertTrue(try XCTUnwrap(m.loadSteps(for: m.block("Seated Row (Cable)")).first?.text).hasPrefix("28-day best: at least 90 lb"))
     }
 
     // MARK: Pain
@@ -197,5 +197,46 @@ final class NewGroundTests: XCTestCase {
         let line = try XCTUnwrap(m.loadSteps(for: m.block("Bench Press (Dumbbell)")).first)
         XCTAssertTrue(line.isStep)
         XCTAssertTrue(try XCTUnwrap(line.text).contains("28-day best: 30 lb"), line.text ?? "")
+    }
+
+    // MARK: What the record cannot say
+
+    func testAnAverageShowsALoadIsNotNewButIsNothingToStepFrom() async throws {
+        let m = try model()
+        let name = "Bench Press (Dumbbell)"
+        try session(m, back: 15, name, [30])
+        try session(m, back: 8, name, [35])
+        for var set in m.allSets where set.loadValue == 35 { set.estimated = true; m.update(set) }
+        m.startWorkout()
+        var set = try add(m, name, 35, side: .right, done: false)
+        var line = try XCTUnwrap(m.loadSteps(for: m.block(name)).first)
+        let on = Day(day(8), in: zone).readable
+        XCTAssertEqual(line.text, "Right. 28-day best: at least 35 lb, \(on) (the watch gave an average). The heaviest set here is the same.")
+        XCTAssertFalse(line.isStep)
+        XCTAssertFalse(m.advice(for: set).contains { $0.kind == .intensityJump })
+        set.loadValue = 45; m.update(set)
+        line = try XCTUnwrap(m.loadSteps(for: m.block(name)).first)
+        XCTAssertFalse(line.isStep, "that day's heaviest set may have been heavier than its average")
+    }
+
+    func testADumbbellInEachHandCountsForOneArm() async throws {
+        let m = try model()
+        let name = "Bench Press (Dumbbell)"
+        try session(m, back: 15, name, [30])
+        try session(m, back: 8, name, [35], side: .both)
+        m.startWorkout()
+        try add(m, name, 35, side: .right, done: false)
+        XCTAssertFalse(try XCTUnwrap(m.loadSteps(for: m.block(name)).first).isStep)
+    }
+
+    func testAGapInTheRecordIsSaidAsOne() async throws {
+        let m = try model()
+        let name = "Bench Press (Dumbbell)"
+        try session(m, back: 900, name, [60])
+        for back in stride(from: 90.0, through: 6, by: -7) { try session(m, back: back, "Leg Press (Machine)", [100], side: .both) }
+        m.startWorkout()
+        try add(m, name, 20, side: .right, done: false)
+        XCTAssertEqual(try XCTUnwrap(m.loadSteps(for: m.block(name)).first).text,
+                       "Right. First time on record since \(Day(day(900), in: zone).readable).")
     }
 }

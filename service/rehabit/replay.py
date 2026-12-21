@@ -13,7 +13,7 @@ import json
 import sqlite3
 from datetime import date, timedelta
 
-from .ledger import _d
+from .ledger import Settings, _d, record_stretches
 
 SLACK_DAYS = {"day": 0, "week": 7, "month": 15}
 MIN_SHARE = 0.25
@@ -28,6 +28,8 @@ NEEDS = {"hrv_suppressed": ["hrv_ms"], "rhr_elevated": ["resting_hr"],
          "short_sleep": ["sleep_minutes"], "load_on_low_recovery": ["hrv_ms", "resting_hr"],
          "step_spike": ["steps"], "step_day_jump": ["steps"]}
 WARM_UP_DAYS = 35
+# These come from recorded activities, the rest (but for NEEDS) from any session.
+FROM_ACTIVITIES = {"session_jump", "activity_jump"}
 # Walking loads these; a step flag is only relevant to an injury in one of them.
 STEP_REGIONS = {"hip", "thigh", "knee", "lower leg"}
 
@@ -65,10 +67,19 @@ def _relevant_flags(con: sqlite3.Connection, injury: sqlite3.Row) -> list[dict]:
         elif f["scope_type"] == "exercise":
             keep = f["exercise_id"] in exercises and f["side"] in (injury["side"], "both")
         else:
-            keep = f["scope"] in activities
+            keep = f["scope"] in activities or f["exercise_id"] in exercises
         if keep:
             out.append(dict(f))
     return out
+
+
+def _coverage(stretches: list[tuple[date, date]], start: date, end: date, settings: Settings) -> str:
+    """How much of a window the record can speak for: "full" when the 28 days
+    a load is compared with are on record too, "none" when nothing in it is."""
+    for first, last in stretches:
+        if start <= last and end >= first:
+            return "full" if start >= first + timedelta(days=settings.reference_window_days) else "partial"
+    return "none"
 
 
 def replay(con: sqlite3.Connection, lookback_days: int = 14) -> list[dict]:
@@ -77,6 +88,12 @@ def replay(con: sqlite3.Connection, lookback_days: int = 14) -> list[dict]:
         return []
     data_start, data_end = _d(span[0]), _d(span[1])
     active_days = {_d(r[0]) for r in con.execute("SELECT DISTINCT day FROM session")}
+    settings = Settings()
+    sessions = record_stretches(active_days, settings.record_gap_days)
+    recorded = {kind: sessions for kind in KINDS}
+    activities = record_stretches((_d(r[0]) for r in con.execute(
+        "SELECT DISTINCT day FROM session WHERE kind != 'gym'")), settings.record_gap_days)
+    recorded.update({kind: activities for kind in FROM_ACTIVITIES})
     first = {r["metric"]: _d(r["d"]) for r in con.execute(
         "SELECT metric, MIN(day) AS d FROM daily_metric GROUP BY metric")}
     usable_from = {}
@@ -118,17 +135,24 @@ def replay(con: sqlite3.Connection, lookback_days: int = 14) -> list[dict]:
                 pool = [k for w_start, k in windows if w_start >= since]
                 measured = start >= since
             else:
-                pool, measured = [k for _, k in windows], True
+                # A window the record cannot speak for is no quiet window.
+                pool = [k for w_start, k in windows
+                        if _coverage(recorded[kind], w_start, w_start + timedelta(days=length), settings) == "full"]
+                measured = _coverage(recorded[kind], start, onset, settings) == "full"
             base = (sum(1 for k in pool if kind in k) / len(pool)) if pool else None
-            kinds[kind] = {"count": len(hits), "base_rate": base, "windows": len(pool),
+            # Nothing found where nothing was recorded is unknown, not zero.
+            unknown = not hits and kind not in NEEDS and _coverage(recorded[kind], start, onset, settings) == "none"
+            kinds[kind] = {"count": None if unknown else len(hits), "base_rate": base, "windows": len(pool),
                            "measured": measured}
+        coverage = _coverage(sessions, start, onset, settings)
+        windows = [(d, k) for d, k in windows if _coverage(sessions, d, d + timedelta(days=length), settings) == "full"]
         any_base = (sum(1 for _, k in windows if k) / len(windows)) if windows else None
         results.append({
             "comparison_windows": len(windows),
             "injury": injury["label"], "side": injury["side"], "onset": injury["onset"],
             "onset_precision": injury["onset_precision"],
             "window": [start.isoformat(), onset.isoformat()],
-            "covered": start >= data_start,
+            "covered": coverage == "full", "coverage": coverage,
             "kinds": kinds, "any_flag_base_rate": any_base,
             "flags": [{"day": f["day"], "kind": f["kind"], "detail": f["detail"]} for f in in_window],
         })
@@ -140,7 +164,8 @@ def format_report(results: list[dict]) -> str:
     for r in results:
         lines.append(f"\n{r['injury']} ({r['side']}), onset {r['onset']} (to the {r['onset_precision']})")
         lines.append(f"  window {r['window'][0]} to {r['window'][1]}, compared with {r['comparison_windows']} training windows"
-                     + ("" if r["covered"] else "  [starts before the record does]"))
+                     + {"full": "", "partial": "  [only part of it, or of the 28 days before it, is on record]",
+                        "none": "  [no session on record in it]"}[r["coverage"]])
         fired = [(k, v) for k, v in r["kinds"].items() if v["count"]]
         if not fired:
             lines.append("  no relevant flag fired in the window")

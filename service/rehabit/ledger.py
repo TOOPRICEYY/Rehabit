@@ -52,6 +52,9 @@ class Settings:
     intensity_exponent: float = 2.0
     hold_seconds_per_rep: float = 5.0
     reference_window_days: int = 28
+    # With nothing recorded at all for longer than this, training done elsewhere
+    # cannot be told from none: what came before says nothing about the return.
+    record_gap_days: int = 56
     acute_days: float = 7.0
     chronic_days: float = 28.0
     min_ratio: float = 0.25
@@ -230,6 +233,18 @@ SIDES = {"left": ("left",), "right": ("right",), "both": ("left", "right")}
 
 def _d(text: str) -> date:
     return date.fromisoformat(text)
+
+
+def record_stretches(days, gap_days: int) -> list[tuple[date, date]]:
+    """The first and last day of each stretch with a record, split where nothing
+    was recorded for more than `gap_days`."""
+    out: list[tuple[date, date]] = []
+    for d in sorted(set(days)):
+        if out and (d - out[-1][1]).days <= gap_days:
+            out[-1] = (out[-1][0], d)
+        else:
+            out.append((d, d))
+    return out
 
 
 def reference_key(row: sqlite3.Row | dict) -> tuple[str, str]:

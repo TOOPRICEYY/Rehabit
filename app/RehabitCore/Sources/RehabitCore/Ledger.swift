@@ -34,6 +34,9 @@ public struct LedgerSettings: Sendable {
     public var intensityExponent = 2.0
     public var holdSecondsPerRep = 5.0
     public var referenceWindowDays = 28
+    /// With nothing recorded at all for longer than this, training done elsewhere
+    /// cannot be told from none.
+    public var recordGapDays = 56
     public var acuteDays = 7.0
     public var chronicDays = 28.0
     public var minRatio = 0.25
@@ -119,6 +122,8 @@ public struct LedgerSet: Sendable {
     /// Spread evenly from a source's totals: it was done, but its load is an
     /// average and no load to compare another with.
     public var estimated: Bool
+    /// The load is held in each hand, so with both sides at work each arm took it.
+    public var perHand = false
 
     public init(day: Day, exercise: String, pattern: String?, side: Side, kind: SetKind,
                 reps: Double?, holdSeconds: Double?, loadKg: Double?, estimated: Bool = false) {
@@ -183,9 +188,11 @@ public struct Ledger: Sendable {
     }
 
     public func ledgerSet(_ set: WorkoutSet, profile: Profile) -> LedgerSet {
-        LedgerSet(day: set.workoutDay, exercise: set.exercise, pattern: set.pattern, side: set.side,
-                  kind: set.kind, reps: set.reps, holdSeconds: set.holdSeconds,
-                  loadKg: loadKg(set, profile: profile), estimated: set.isEstimate)
+        var out = LedgerSet(day: set.workoutDay, exercise: set.exercise, pattern: set.pattern, side: set.side,
+                            kind: set.kind, reps: set.reps, holdSeconds: set.holdSeconds,
+                            loadKg: loadKg(set, profile: profile), estimated: set.isEstimate)
+        out.perHand = set.convention == .perHand
+        return out
     }
 
     func effectiveReps(_ set: LedgerSet) -> Double {
