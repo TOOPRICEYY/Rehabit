@@ -455,7 +455,7 @@ def _exercise_flags(con, t: Thresholds, settings: Settings) -> None:
             best = max((x["reps"] for x in earlier), default=None)
             if top and best and top["reps"] > best * t.rep_jump:
                 ratio = top["reps"] / best
-                detail = (f"{s['name']} top set of {top['reps']:g} reps against a 28-day best of {best:g}"
+                detail = (f"{s['name']}{_on(s['side'])} top set of {top['reps']:g} reps against a 28-day best of {best:g}"
                           f" at the same or a lighter load, {ratio:.2f} times")
                 others = [x["peak_hr"] for x in s["sets"] if x is not top and x["peak_hr"]]
                 if top["peak_hr"] and others:
@@ -472,7 +472,7 @@ def _exercise_flags(con, t: Thresholds, settings: Settings) -> None:
             if (gap >= t.layoff_days and s["top"] >= prev["top"] * 0.999
                     and (name, s["side"], s["day"]) not in first_times):
                 _insert(con, s["day"], "layoff_no_step_back", value=gap, threshold=t.layoff_days,
-                        detail=f"{s['name']} resumed after {gap} days at the same or a heavier load",
+                        detail=f"{s['name']}{_on(s['side'])} resumed after {gap} days at the same or a heavier load",
                         **common)
             # Unchanged: the same top load and the same reps in the top set. A
             # session with no sets to read is not known to be unchanged, and ends the run.
@@ -488,7 +488,7 @@ def _exercise_flags(con, t: Thresholds, settings: Settings) -> None:
             if (len(run) >= t.freeze_sessions
                     and (run[0]["day"] - run[-1]["day"]).days >= t.freeze_span_days):
                 _insert(con, s["day"], "freeze", value=len(run), threshold=t.freeze_sessions,
-                        detail=f"{s['name']} unchanged for {len(run)} sessions over {(run[0]['day'] - run[-1]['day']).days} days"
+                        detail=f"{s['name']}{_on(s['side'])} unchanged for {len(run)} sessions over {(run[0]['day'] - run[-1]['day']).days} days"
                                f" ({top['reps']:g} reps in the top set at {s['top'] / 0.45359237:.0f} lb)",
                         **common)
 
