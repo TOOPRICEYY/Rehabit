@@ -52,6 +52,8 @@ private struct SitePanel: View {
             .chartYAxis { AxisMarks(position: .leading, values: [0, 5, 10]) { _ in AxisGridLine(); AxisValueLabel().font(.caption2) } }
             .chartXAxis(.hidden)
             .frame(height: 70)
+            // Room between the pain scale's 0 and the load scale's top label.
+            .padding(.bottom, 10)
             Chart {
                 ForEach(days) { d in
                     BarMark(x: .value("Day", Format.date(d.day), unit: .day), y: .value("Effective reps", d.load))
@@ -59,6 +61,9 @@ private struct SitePanel: View {
                 }
             }
             .chartXScale(domain: span)
+            // Aligned labels stay inside the card at both ends of the span.
+            .chartXAxis { AxisMarks(preset: .aligned, values: .automatic(desiredCount: 4)) { _ in
+                AxisGridLine(); AxisValueLabel(format: .dateTime.month(.abbreviated).day()).font(.caption2) } }
             .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 2)) { _ in AxisGridLine(); AxisValueLabel().font(.caption2) } }
             .frame(height: 60)
             Text(answers.isEmpty ? "No pain answers in this period. Below: effective reps a day."

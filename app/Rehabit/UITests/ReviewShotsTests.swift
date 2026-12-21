@@ -33,7 +33,7 @@ final class ReviewShotsTests: XCTestCase {
         app.scrollClear(sinceStrain)
         XCTAssertTrue(sinceStrain.exists, "a line comparing with the best since the strain")
         shot("2-after-strain", dark)
-        let legPress = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '167'")).firstMatch
+        let legPress = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '49 lb above'")).firstMatch
         app.scrollClear(legPress, tries: 20)
         XCTAssertTrue(legPress.exists, "the leg press line")
         shot("3-leg-press-step", dark)
@@ -58,10 +58,17 @@ final class ReviewShotsTests: XCTestCase {
         quad.tap()
         sleep(2)
         shot("6-injury", dark)
-        for i in 0..<3 {
-            app.swipeUp()
-            sleep(1)
-            shot("7-injury-\(i)", dark)
-        }
+        app.swipeUp()
+        sleep(1)
+        shot("7-injury-pain", dark)
+        let loadLink = app.buttons["Load and symmetry"].firstMatch
+        app.scrollClear(loadLink)
+        XCTAssertTrue(loadLink.exists, "load and symmetry link")
+        loadLink.tap()
+        sleep(2)
+        shot("8-load-and-pain", dark)
+        app.swipeUp()
+        sleep(1)
+        shot("9-load-and-pain-lower", dark)
     }
 }
