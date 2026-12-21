@@ -135,21 +135,37 @@ enum DemoData {
         }
         if args.contains("-demo-overlap") {
             // With -demo-overlap: yesterday's visit recorded twice, on the phone and
-            // by a watch, so the overlap review has a proposal and repeated sets.
+            // by a watch, so there is a merge to look over: one exercise in both, one with
+            // the other leg's weight, and a heart rate for every second.
             clock.offset = -86_400
             model.startWorkout(title: "Leg day")
-            for _ in 0..<3 { fill(model.addExercise(legExt, mode: .leftOnly)[0], 15, 10) }
-            for _ in 0..<2 { fill(model.addExercise(squat, mode: .together)[0], 35, 10) }
+            func done(_ set: WorkoutSet, _ load: Double) {
+                clock.offset += 180
+                fill(set, load, 10)
+                if let now = model.activeSets.first(where: { $0.id == set.id }) { model.setDone(true, now) }
+            }
+            for _ in 0..<3 { done(model.addExercise(legExt, mode: .leftOnly)[0], 15) }
+            for _ in 0..<2 { done(model.addExercise(squat, mode: .together)[0], 35) }
+            clock.offset += 600
             model.finishWorkout(removingUnfinished: true)
-            let watchStart = Date().addingTimeInterval(clock.offset - 5 * 60)
-            model.importWorkouts([ImportedWorkout(sourceID: "demo-watch", title: "Strength", start: watchStart,
-                                                  end: watchStart.addingTimeInterval(40 * 60), sets: [
-                ImportedSet(exercise: "Single-Leg Extension (Machine)", reps: 10, loadValue: 15),
-                ImportedSet(exercise: "Single-Leg Extension (Machine)", reps: 10, loadValue: 15),
-                ImportedSet(exercise: "Single-Leg Extension (Machine)", reps: 10, loadValue: 15),
-                ImportedSet(exercise: "Goblet Squat (Dumbbell)", reps: 10, loadValue: 35),
-                ImportedSet(exercise: "Goblet Squat (Dumbbell)", reps: 10, loadValue: 35),
-            ])], source: GarminSource.sourceName, inferSide: false)
+            let watchStart = Date().addingTimeInterval(-86_400 - 60)
+            // Right leg a minute after each left one, then the squats: up during a set, down after it.
+            let timed = [280.0, 460, 640, 745, 925].map { HeartTrace.TimedSet(start: $0, seconds: 40, reps: 10, rest: 120) }
+            let beats = (0..<1600).map { second -> UInt8 in
+                let lift = timed.map { t -> Double in
+                    let into = Double(second) - t.start
+                    return into < 0 ? 0 : into < 50 ? into * 0.9 : 45 * exp(-(into - 50) / 60)
+                }.max() ?? 0
+                return UInt8(96 + lift + 3 * sin(Double(second) / 23))
+            }
+            var watched = ImportedWorkout(sourceID: "demo-watch", title: "Strength", start: watchStart,
+                                          end: watchStart.addingTimeInterval(1600), sets: timed.enumerated().map { index, t in
+                ImportedSet(exercise: index < 3 ? "Single-Leg Extension (Machine)" : "Goblet Squat (Dumbbell)", reps: 10,
+                            loadValue: index < 3 ? 25 : 35, durationSeconds: t.seconds, averageHeartRate: 120,
+                            peakHeartRate: 138, restAfterSeconds: t.rest)
+            })
+            watched.heart = HeartReading(start: watchStart, bpm: Data(beats), sets: timed)
+            model.importWorkouts([watched], source: GarminSource.sourceName, inferSide: false)
         }
         clock.offset = 0
         // Steps for the last five weeks, so walking shows as leg load.

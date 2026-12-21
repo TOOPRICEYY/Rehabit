@@ -116,7 +116,7 @@ extension AppModel {
     /// before or stopped a little after the log on the phone.
     static let sameVisit: TimeInterval = 15 * 60
 
-    static func isFromWatch(_ workout: Workout) -> Bool { workout.id.hasPrefix(GarminSource.sourceName + ":") }
+    public static func isFromWatch(_ workout: Workout) -> Bool { workout.id.hasPrefix(GarminSource.sourceName + ":") }
 
     /// Watch sessions that share a gym visit with a logged one and have
     /// something to settle: sets with no side that are probably the other

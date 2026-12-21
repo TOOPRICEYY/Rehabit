@@ -38,6 +38,15 @@ struct GarminView: View {
                      ? "Reads HRV, resting heart rate, sleep, steps and activities; writes nothing."
                      : "Make a personal API key in your Garmin Connect account at connect.garmin.com, then paste it here. It stays in this phone's Keychain.")
             }
+            Section {
+                Toggle("Merge without asking", isOn: Binding(get: { model.profile.mergesWatchSessions },
+                                                             set: { model.profile.mergesWatchSessions = $0 }))
+                    .accessibilityIdentifier("merge-without-asking")
+            } header: {
+                Text("Strength sessions you also log here")
+            } footer: {
+                Text("Your logged sets stay and Garmin's heart rate is added to them. Today still asks when Garmin has an exercise or a side you did not log.")
+            }
             if log.garminConnected {
                 Section {
                     Button("Remove the Garmin key", role: .destructive) {

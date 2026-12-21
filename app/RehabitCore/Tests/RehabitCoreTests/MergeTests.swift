@@ -96,6 +96,24 @@ final class MergeTests: XCTestCase {
         XCTAssertNil(m.lastError)
     }
 
+    func testTheOtherArmsSetsOnTheWatchAreNotTheTimesOfTheLoggedOnes() async throws {
+        let m = try model()
+        // The left arm logged here, the right on the watch, as many sets of each, in turn.
+        let logged = try log(m, marks: [300, 500], load: 20, side: .left)
+        let right = [36.0, 37.0].map {
+            ImportedSet(exercise: "Dumbbell Bench Press", reps: 8, loadValue: 35, durationSeconds: $0, averageHeartRate: 150, peakHeartRate: 150, restAfterSeconds: 90)
+        }
+        var reading = heart([(390, 36, 8), (590, 37, 8)])
+        reading.sets[0].seconds = 36; reading.sets[1].seconds = 37
+        watch(m, right, heart: reading)
+        m.merge(try XCTUnwrap(m.mergeOffers.first))
+        let sets = m.sets(of: logged)
+        XCTAssertEqual(sets.map(\.side), [.left, .left, .right, .right])
+        XCTAssertEqual(sets.map(\.averageHeartRate), [100, 100, 150, 150], "the seconds before each mark, not the right arm's sets")
+        XCTAssertEqual(sets.map(\.durationSeconds), [nil, nil, 36, 37])
+        XCTAssertNil(m.lastError)
+    }
+
     func testAMergedWorkoutIsDeletedAndRestoredAsOne() async throws {
         let m = try model()
         let logged = try log(m, marks: [300, 500])

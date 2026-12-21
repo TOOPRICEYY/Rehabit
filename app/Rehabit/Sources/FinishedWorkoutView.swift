@@ -15,6 +15,8 @@ struct WorkoutDetailView: View {
     @State private var routineName = ""
     @State private var savedRoutine: String?
     @State private var replacing: Routine?
+    @State private var merging = false
+    @State private var separating: Workout?
 
     init(workout: Workout) { workoutID = workout.id }
 
@@ -23,6 +25,14 @@ struct WorkoutDetailView: View {
     var body: some View {
         if let workout {
             content(workout)
+        } else if let whole = model.workouts.first(where: { model.merged(into: $0).contains { $0.id == workoutID } }) {
+            ContentUnavailableView {
+                Label("Merged", systemImage: "arrow.triangle.merge")
+            } description: {
+                Text("This recording is now part of \(whole.title).")
+            } actions: {
+                NavigationLink("Show \(whole.title)") { WorkoutDetailView(workout: whole) }
+            }
         } else {
             ContentUnavailableView("Workout deleted", systemImage: "trash")
         }
@@ -49,6 +59,11 @@ struct WorkoutDetailView: View {
                     }
                     if let source = Self.source(workout) {
                         Text("Imported from \(source)").font(.caption).foregroundStyle(.secondary)
+                    }
+                    ForEach(model.merged(into: workout)) { watch in
+                        Label("Merged with \(Self.source(watch) ?? "a watch recording"), \(Format.span(watch))", systemImage: "applewatch")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("merged-with")
                     }
                     if !editing, let effort = workout.effort {
                         Text(Format.effort(effort))
@@ -79,6 +94,7 @@ struct WorkoutDetailView: View {
                 }
             }
             if let activity = workout.activity { ActivitySection(activity: activity, workout: workout) }
+            HeartRateSection(workout: workout)
             SettlingSection(workout: workout)
             ForEach(ExerciseBlock.blocks(sets)) { block in
                 Section {
@@ -146,6 +162,14 @@ struct WorkoutDetailView: View {
                             routineName = workout.title
                             namingRoutine = true
                         }
+                        if !model.mergePartners(for: workout).isEmpty {
+                            Button(AppModel.isFromWatch(workout) ? "Merge with a logged workout…" : "Merge with a watch recording…",
+                                   systemImage: "arrow.triangle.merge") { merging = true }
+                        }
+                        ForEach(model.merged(into: workout)) { watch in
+                            Button("Separate from \(Self.source(watch) ?? "the watch recording")…",
+                                   systemImage: "arrow.triangle.branch") { separating = watch }
+                        }
                     } label: {
                         Label("More", systemImage: "ellipsis.circle")
                     }
@@ -174,6 +198,14 @@ struct WorkoutDetailView: View {
         } message: {
             Text("\(savedRoutine ?? "") is in Routines on the Workouts tab.")
         }
+        .alert("Separate the two sessions?", isPresented: Binding(get: { separating != nil }, set: { if !$0 { separating = nil } }),
+               presenting: separating) { watch in
+            Button("Separate", role: .destructive) { model.separate(watch) }
+            Button("Cancel", role: .cancel) {}
+        } message: { watch in
+            Text("\(watch.title) becomes a workout of its own again. The sets and heart rate it added leave this one, and both are counted.")
+        }
+        .sheet(isPresented: $merging) { MergeSheet(workout: workout) }
         .sheet(isPresented: $editingInfo) { WorkoutInfoEditor(workout: workout) }
         .sheet(isPresented: $picking) {
             ExercisePickerView(title: "Add exercise") { exercise, mode in
@@ -369,7 +401,7 @@ struct ReadOnlySetRow: View {
             if set.isEstimate {
                 Text("estimated from totals").font(.caption2).foregroundStyle(.secondary)
             } else if let peak = set.peakHeartRate {
-                Text("peak \(Int(peak)) bpm").font(.caption2).foregroundStyle(.secondary)
+                Text(set.averageHeartRate.map { "\(Int($0)) bpm average, \(Int(peak)) peak" } ?? "peak \(Int(peak)) bpm").font(.caption2).foregroundStyle(.secondary)
             }
             if !set.notes.isEmpty {
                 Text(set.notes).font(.caption).foregroundStyle(.secondary)

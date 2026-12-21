@@ -10,7 +10,8 @@ struct OverlapReviewView: View {
     @State private var removing: SessionOverlap?
 
     var body: some View {
-        let overlaps = model.sessionOverlaps
+        let offers = model.mergeOffers
+        let overlaps = model.otherOverlaps
         let activities = model.activityOverlaps
         NavigationStack {
             List {
@@ -26,7 +27,8 @@ struct OverlapReviewView: View {
                         Text("Counted once, as \(pair.counted.title).")
                     }
                 }
-                if overlaps.isEmpty && activities.isEmpty {
+                ForEach(offers) { MergeOfferSection(offer: $0) }
+                if offers.isEmpty && overlaps.isEmpty && activities.isEmpty {
                     Section {
                         Text("Nothing left to review.")
                             .foregroundStyle(.secondary)

@@ -57,8 +57,14 @@ out). The other files extend it one subject at a time.
 - **Data.** SQLite storage, a JSON snapshot two devices can merge (the newer change wins,
   deletions included), Hevy and Garmin import, a spreadsheet export, deleted workouts kept
   for 30 days, and inbox files prepared on the Mac that the person imports with a tap.
-  A session a watch and the phone both recorded is shown as a proposal to review, never
-  merged by rule. Two records of one activity with no sets (a game the watch recorded and
+  A strength session a watch and the phone both recorded can be merged: the logged sets
+  stay as entered, the watch's session is folded in (hidden, counted once), and its heart
+  rate is kept for every second and read for each set. What becomes of each exercise the
+  watch recorded is shown first, and the two can be separated again. It is asked about
+  each time, unless the person turns on merging for sessions where the watch adds no
+  exercise or side. A set's heart rate comes from the set the watch timed nearest its
+  done mark, or from the 45 seconds before the mark when there is none; sets ticked off
+  together get none. Two records of one activity with no sets (a game the watch recorded and
   the person also logged by hand, sharing most of their time) stay two records, but their
   load is counted once, from the fuller record, until the person says they were two
   sessions. A daily value two devices hold differently is settled by which changed last

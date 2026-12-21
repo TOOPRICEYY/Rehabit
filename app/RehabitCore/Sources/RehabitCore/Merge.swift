@@ -206,8 +206,19 @@ extension AppModel {
     /// Reads the heart rate of each logged set out of the merged traces.
     func fillHeartRates(of workoutID: String) {
         guard let workout = workouts.first(where: { $0.id == workoutID }) else { return }
-        let traces = merged(into: workout).compactMap { (try? store.find(HeartTrace.self, id: HeartTrace.id(for: $0.id))) ?? nil }
-        let logged = sets(of: workout).filter { !$0.id.hasPrefix(workoutID + ":from:") }
+        var traces = merged(into: workout).compactMap { (try? store.find(HeartTrace.self, id: HeartTrace.id(for: $0.id))) ?? nil }
+        let all = sets(of: workout), logged = all.filter { !$0.id.hasPrefix(workoutID + ":from:") }
+        // A set the watch alone has (the other arm's, say) is never the time of a logged one.
+        for set in all where set.id.hasPrefix(workoutID + ":from:") {
+            guard let seconds = set.durationSeconds else { continue }
+            for i in traces.indices {
+                guard let own = traces[i].sets.firstIndex(where: {
+                    abs($0.seconds - seconds) < 0.01 && $0.reps.map(Double.init) == set.reps && $0.rest == set.restAfterSeconds
+                }) else { continue }
+                traces[i].sets.remove(at: own)
+                break
+            }
+        }
         let found = SetTiming.match(logged, traces: traces)
         var changed: [WorkoutSet] = []
         for var set in logged {
