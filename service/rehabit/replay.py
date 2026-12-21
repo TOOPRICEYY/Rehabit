@@ -17,7 +17,8 @@ from .ledger import _d
 
 SLACK_DAYS = {"day": 0, "week": 7, "month": 15}
 MIN_SHARE = 0.25
-KINDS = ["spike", "re_entry", "re_entry_period", "intensity_jump", "density", "density_cluster",
+# `re_entry_period` is left out: it is a state dated by its last day, not an event.
+KINDS = ["re_entry", "first_time", "intensity_jump", "density", "density_cluster",
          "layoff_no_step_back", "session_jump", "freeze", "rep_jump", "heavy_pair", "activity_jump",
          "hrv_suppressed", "rhr_elevated", "short_sleep", "load_on_low_recovery",
          "step_spike", "step_day_jump"]
@@ -54,7 +55,7 @@ def _relevant_flags(con: sqlite3.Connection, injury: sqlite3.Row) -> list[dict]:
             exercises.add(r["exercise_id"])
     walks = _walks(con, injury)
     out = []
-    for f in con.execute("SELECT * FROM flag WHERE kind != 'compensation' ORDER BY day"):
+    for f in con.execute("SELECT * FROM flag WHERE kind NOT IN ('compensation', 're_entry_period') ORDER BY day"):
         if f["scope_type"] == "recovery":
             keep = True        # recovery is whole-body, so it bears on every injury
         elif f["scope_type"] == "steps":

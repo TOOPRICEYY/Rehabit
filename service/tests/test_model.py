@@ -109,18 +109,16 @@ def test_re_entry_then_re_entry_period(con):
     assert ((back + timedelta(days=50)).isoformat(), "re_entry_period") not in found
 
 
-def test_spike_needs_its_own_history_and_fires_on_a_big_week(con):
-    for _ in range(4):                                                     # big, but nothing to judge it by yet
-        add_set(con, START + timedelta(days=7 * 6))
-    for week in range(60):                                                 # otherwise steady: once a week
+def test_a_big_week_alone_raises_nothing(con):
+    """The week against the weeks before it is not judged: at an ordinary 1.5 it is met on most days."""
+    for week in range(60):
         add_set(con, START + timedelta(days=7 * week))
     big = START + timedelta(days=7 * 60)
-    for _ in range(4):                                                     # four times the usual week
+    for _ in range(4):
         add_set(con, big)
     ledger.compute(con)
     flags.compute(con)
-    spikes = {d for d, k in kinds(con, scope="pec_major", side="left") if k == "spike"}
-    assert spikes == {big.isoformat()}
+    assert kinds(con, scope_type="tissue") == set()
 
 
 def test_density_and_cluster(con):
@@ -239,7 +237,7 @@ def test_replay_applies_steps_to_leg_injuries_only_and_recovery_to_all(con, prof
     assert calf["step_spike"]["count"] > 0 and "step_spike" not in pec
     assert calf["hrv_suppressed"]["count"] > 0 and pec["hrv_suppressed"]["count"] > 0
     assert "rhr_elevated" not in pec                                       # never measured
-    assert calf["hrv_suppressed"]["windows"] <= calf["spike"]["windows"]
+    assert calf["hrv_suppressed"]["windows"] <= calf["first_time"]["windows"]
 
 
 def test_run_query_refuses_everything_but_reading(con, tmp_path):

@@ -15,7 +15,6 @@ from collections import defaultdict
 # What each tissue rule says, without the tissue. `{activity}` is the activity a
 # rule was about, where there is one.
 _TISSUE_RULES = {
-    "spike": "Week well above the mean of the previous four",
     "re_entry": "Trained again after three weeks or more with no training",
     "re_entry_period": "Within six weeks of a return to load",
     "density": "Loaded again within 48 hours",
@@ -28,7 +27,7 @@ _TISSUE_RULES = {
 # range, dated at the last day the state was seen, not one for every day. Three
 # gym days and a game each week are "most of the last nine days" every week.
 _STATES = {"re_entry_period", "density_cluster"}
-_UNITS = {"spike": "x", "re_entry": " days", "re_entry_period": " days in", "activity_jump": "x"}
+_UNITS = {"re_entry": " days", "re_entry_period": " days in", "activity_jump": "x"}
 
 
 def _name(tissue: str) -> str:
@@ -100,14 +99,19 @@ def statements(con: sqlite3.Connection, start_day: str, end_day: str,
         params.append(scope)
     grouped: dict[tuple, list[sqlite3.Row]] = defaultdict(list)
     out: list[dict] = []
+    firsts: dict[str, list[str]] = defaultdict(list)
     for r in con.execute(sql + " ORDER BY day, id", params):
-        if r["scope_type"] != "tissue" or r["kind"] not in _TISSUE_RULES:
+        if r["kind"] == "first_time":
+            firsts[r["day"]].append(r["detail"])       # a new routine is one thing said once
+        elif r["scope_type"] != "tissue" or r["kind"] not in _TISSUE_RULES:
             # Exercise, activity, recovery and step rules already say one thing each.
             out.append({"day": r["day"], "kind": r["kind"], "statement": r["detail"], "flags": 1})
         elif r["kind"] in _STATES:
             grouped[(r["kind"], "", "")].append(r)
         else:
             grouped[(r["kind"], r["day"], r["exercise_id"] or "")].append(r)
+    for day, details in firsts.items():
+        out.append({"day": day, "kind": "first_time", "statement": "; ".join(details) + ".", "flags": len(details)})
     for (rule, day, _), rows in grouped.items():
         if rule in _STATES:
             # The latest reading of each tissue and side stands for the state.
@@ -120,6 +124,21 @@ def statements(con: sqlite3.Connection, start_day: str, end_day: str,
         else:
             out.append(_tissue_statement(rule, day, rows))
     return sorted(out, key=lambda s: (s["day"], s["kind"]), reverse=True)
+
+
+def new_ground(con: sqlite3.Connection, end_day: str, days: int = 365) -> dict:
+    """How often an exercise breaks new ground (a first time in 28 days, or more
+    than 10 percent above the 28-day heaviest), in the year up to a day. A rule
+    that is met on many ordinary training days cannot single out a bad one, so
+    the rate is given wherever the steps are."""
+    start = con.execute("SELECT date(?, ?)", (end_day, f"-{days - 1} day")).fetchone()[0]
+    span = (start, end_day)
+    trained = con.execute("SELECT COUNT(DISTINCT day) FROM set_entry WHERE day BETWEEN ? AND ?", span).fetchone()[0]
+    stepped = con.execute("SELECT COUNT(DISTINCT day) FROM flag WHERE kind IN ('first_time', 'intensity_jump')"
+                          " AND day BETWEEN ? AND ?", span).fetchone()[0]
+    return {"days": days, "through": end_day, "training_days": trained, "days_with_a_step": stepped,
+            "note": "A step (first_time or intensity_jump) is a reference for choosing the next load. It is met on"
+                    " this many ordinary training days, so it does not warn of an injury."}
 
 
 def counts(con: sqlite3.Connection, start_day: str, end_day: str) -> dict[str, int]:

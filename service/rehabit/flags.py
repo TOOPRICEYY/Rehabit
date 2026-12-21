@@ -1,8 +1,17 @@
 """Named load, recovery and step flags. Each is a plain rule with a visible reason.
 
-The flags describe a change in load ("this week is 1.8 times what this tissue has
-recently seen"). They are not injury probabilities. Thresholds are starting values
-held in Thresholds so the history replay can test them.
+The flags describe a change in load ("35 lb, 1.17 times the heaviest of the last
+28 days"). They are not injury probabilities. Thresholds are starting values held
+in Thresholds so the history replay can test them.
+
+There is no rule on this week's load against the weeks before it (the acute to
+chronic ratio). Tested on a real year of training, that ratio was above 1.5 for
+some muscle group on 87 percent of days, and for a single group on 39 to 50
+percent, so it told an ordinary day from a bad one no better than chance. What is
+kept is the step an exercise takes: a first time in 28 days (`first_time`) and a
+load above the 28-day heaviest (`intensity_jump`). Those are for choosing the next
+load. They are common, so they are no warning that a bad day is coming, and
+`digest.new_ground` gives how common beside them.
 """
 
 from __future__ import annotations
@@ -21,18 +30,17 @@ from .ledger import Settings, _d, _median, activity_doses, daily_steps, referenc
 class Thresholds:
     # Percentile rules. A value is unusual when it is beyond this share of the same
     # person's own values over the trailing year, not when it crosses a fixed line.
-    # A fixed line (a week 1.5 times the last four, HRV under 0.92 of baseline)
-    # fired in most ordinary fortnights of a real record.
+    # A fixed line (HRV under 0.92 of baseline) fired in most ordinary fortnights
+    # of a real record.
     unusual_percentile: float = 0.95   # top (or bottom) 5 percent of own history
     history_days: int = 365            # how far back "own history" reaches
     history_min: int = 30              # values needed before a rule may fire
     history_lag_days: int = 14         # the last fortnight is left out, so a bad stretch
                                        # is not judged against its own first days
-    spike_ratio: float = 1.2           # floor: a spike must also be this far above the prior weeks
-    spike_min_prior_days: int = 2      # loaded days needed in those four weeks
     re_entry_days: int = 21            # unloaded this long, then loaded
     re_entry_period_days: int = 42     # how long after a re-entry the load still counts as new
-    intensity_jump: float = 1.10       # load against the 28-day heaviest
+    intensity_jump: float = 1.10       # load against the 28-day heaviest, or the heaviest since a strain
+    injury_share: float = 0.25         # an exercise loads an injury when it gives its tissue this share
     density_min_dose: float = 5.0      # effective reps that count as "loaded"
     cluster_days: int = 5              # loaded days ...
     cluster_window: int = 9            # ... within this many days
@@ -213,10 +221,21 @@ def _activity_jump_flags(con, t: Thresholds, settings: Settings) -> None:
                             value=round(reps / typical, 2), threshold=t.activity_jump, detail=said)
 
 
+def _re_entry_period(con, t: Thresholds, scope_type: str, scope: str, side: str | None,
+                     standing: tuple[date, date] | None) -> None:
+    """The weeks after a return, as one row on the last day trained in them."""
+    if not standing:
+        return
+    back, last = standing
+    name = f"{scope} ({side})" if side else scope
+    _insert(con, last, "re_entry_period", scope_type, scope, side=side, value=(last - back).days,
+            threshold=t.re_entry_period_days, detail=f"{name} is {_days((last - back).days)} into a return from a layoff")
+
+
 def _tissue_flags(con, t: Thresholds) -> None:
-    # Total dose (training and walking) for the weekly spike. For the flags about
-    # sessions (density, re-entry): training alone, since walking happens daily,
-    # and on a tissue that walks only training that is material (`_material`).
+    # The flags about sessions (density, re-entry) read training alone, since
+    # walking happens daily, and on a tissue that walks only training that is
+    # material (`_material`).
     series: dict[tuple[str, str], dict[date, float]] = defaultdict(dict)
     trained: dict[tuple[str, str], dict[date, float]] = defaultdict(dict)
     sessions: dict[tuple[str, str], dict[date, float]] = defaultdict(dict)
@@ -237,17 +256,17 @@ def _tissue_flags(con, t: Thresholds) -> None:
         days = sorted(by_day)
         loaded_set = {d for d in days if training[d] > 0}
         any_load = [d for d in days if by_day[d] > 0]
-        first_load = any_load[0] if any_load else None
         last_trained = returning = re_entered = None
-        own = _Own(t)
+        standing: tuple[date, date] | None = None      # (the return, the last day trained since)
         for d in any_load:
             dose = training[d]
             # Re-entry: no training for three weeks, then training. Any session of
             # at least the floor ends the three weeks, so a tissue trained lightly
             # every few days is never "back". The return is said on the first
             # session worth saying it about (`return_share` on a tissue that
-            # walks), which may come a few sessions in. The weeks after it are
-            # flagged too, because tissue adapts more slowly than a routine settles.
+            # walks), which may come a few sessions in. The weeks after it are a
+            # state, not an event, because tissue adapts more slowly than a routine
+            # settles: one row for each return, on the last day trained in it.
             some = any_training[d]
             if some >= t.density_min_dose:
                 before = usual.get((tissue, side, d - timedelta(days=1)))
@@ -256,6 +275,8 @@ def _tissue_flags(con, t: Thresholds) -> None:
                 if returning and (d - returning[0]).days > t.re_entry_period_days:
                     returning = None
                 if returning and _material(some, before, t, t.return_share):
+                    _re_entry_period(con, t, "tissue", tissue, side, standing)
+                    standing = None
                     re_entered, gap, returning = d, (d - returning[1]).days, None
                     if not _walks(before, t):
                         what = f"loaded after {_gap(gap)} with none"
@@ -267,26 +288,8 @@ def _tissue_flags(con, t: Thresholds) -> None:
                     _insert(con, d, "re_entry", "tissue", tissue, side=side,
                             value=gap, threshold=t.re_entry_days, detail=f"{tissue} ({side}) {what}")
                 elif dose > 0 and re_entered and (d - re_entered).days <= t.re_entry_period_days:
-                    _insert(con, d, "re_entry_period", "tissue", tissue, side=side,
-                            value=(d - re_entered).days, threshold=t.re_entry_period_days,
-                            detail=f"{tissue} ({side}) is {_days((d - re_entered).days)} into a return from a layoff")
+                    standing = (re_entered, d)
                 last_trained = d
-            # Spike: this week against the mean of the four weeks before it. The
-            # earlier weeks exclude the current one, which avoids the built-in
-            # correlation of the classic acute:chronic ratio.
-            week = sum(by_day.get(d - timedelta(days=i), 0.0) for i in range(7))
-            prior_days = [d - timedelta(days=i) for i in range(7, 35)]
-            prior_total = sum(by_day.get(x, 0.0) for x in prior_days)
-            prior_loaded = sum(1 for x in prior_days if by_day.get(x, 0.0) > 0)
-            if (first_load and (d - first_load).days >= 34
-                    and prior_loaded >= t.spike_min_prior_days and prior_total > 0):
-                ratio = week / (prior_total / 4)
-                cut = own.unusual(d, ratio)
-                if cut is not None and ratio > t.spike_ratio:
-                    _insert(con, d, "spike", "tissue", tissue, side=side, value=ratio,
-                            threshold=round(cut, 2),
-                            detail=f"{tissue} ({side}) week is {ratio:.2f} times the mean of the previous four;"
-                                   f" its own usual ceiling is {cut:.2f}")
             # Density: loaded on consecutive days, or many days in a short window.
             if dose > 0:
                 if (d - timedelta(days=1)) in loaded_set:
@@ -298,6 +301,7 @@ def _tissue_flags(con, t: Thresholds) -> None:
                     _insert(con, d, "density_cluster", "tissue", tissue, side=side,
                             value=in_window, threshold=t.cluster_days,
                             detail=f"{tissue} ({side}) loaded on {in_window} of the last {t.cluster_window} days")
+        _re_entry_period(con, t, "tissue", tissue, side, standing)
 
 
 # Rows whose numbers were measured set by set, or as a per-exercise total whose
@@ -307,8 +311,8 @@ _MEASURED = ("set", "exercise_total")
 
 
 def _session_tops(con, settings: Settings) -> dict[tuple[str, str], list[dict]]:
-    """Each exercise's sessions, oldest first, from measured rows only: the
-    heaviest load, and where the source gave sets, the sets themselves."""
+    """Each exercise's sessions with a load, oldest first, from measured rows
+    only: the heaviest load, and where the source gave sets, the sets themselves."""
     by_key: dict[tuple[str, str], list[dict]] = defaultdict(list)
     for rec in set_doses(con, settings):
         row = rec["row"]
@@ -344,19 +348,105 @@ def _top_set(session: dict, t: Thresholds) -> dict | None:
     return max(at_top, key=lambda x: x["reps"])
 
 
+def _exercise_name(row) -> str:
+    return row["source_exercise"].strip().lower()
+
+
+def _overlap(a: str, b: str) -> bool:
+    """Whether two sides share one: "both" shares each of them."""
+    return a == b or "both" in (a, b)
+
+
+def _days_done(con, settings: Settings) -> dict[str, list[dict]]:
+    """The days each exercise was done, oldest first, by any row: a set, a total,
+    or an average spread from a total. An estimate gives no load to compare with,
+    but the exercise was done that day, whichever source says so."""
+    out: dict[str, list[dict]] = defaultdict(list)
+    for rec in set_doses(con, settings):
+        row = rec["row"]
+        days = out[_exercise_name(row)]
+        if not any(x["day"] == rec["day"] and x["side"] == row["side"] for x in days[-3:]):
+            days.append({"day": rec["day"], "side": row["side"], "name": row["source_exercise"],
+                         "exercise_id": row["exercise_id"]})
+    return out
+
+
+def _strains(con) -> list[dict]:
+    return [{"onset": _d(r["onset"]), "label": r["label"], "side": r["side"], "tissues": set(json.loads(r["tissues"]))}
+            for r in con.execute("SELECT label, side, onset, tissues FROM injury")]
+
+
+def _last_strain(strains: list[dict], d: date, exercise_id: str, side: str, t: Thresholds, window: int) -> dict | None:
+    """The latest injury, in the window before this day, of a tissue and side the
+    exercise loads. What the site took before it is no guide to what it takes now,
+    so loads are compared with those since. The day of the injury itself is not
+    since: the load it happened under is the one load known not to be tolerated."""
+    links = library.EXERCISES.get(exercise_id, (None, None, {}))[2]
+    loaded = {tissue for tissue, (share, _) in links.items() if share >= t.injury_share}
+    hits = [x for x in strains if 0 < (d - x["onset"]).days <= window and x["tissues"] & loaded
+            and _overlap(x["side"], side)]
+    return max(hits, key=lambda x: x["onset"], default=None)
+
+
+def _on(side: str) -> str:
+    return "" if side == "both" else f" ({side})"
+
+
+def _said_day(d: date) -> str:
+    return f"{d:%b} {d.day}"
+
+
+def _first_time_flags(con, t: Thresholds, settings: Settings, strains: list[dict]) -> set[tuple[str, str, date]]:
+    """An exercise done on a side for the first time in more than 28 days, or for
+    the first time since that side of a tissue it loads was injured. Returns the
+    exercise, side and day of each, so a layoff is not said on top."""
+    window = settings.reference_window_days
+    start = con.execute("SELECT MIN(day) FROM set_entry").fetchone()[0]
+    said = set()
+    for name, days in _days_done(con, settings).items():
+        for i, x in enumerate(days):
+            d = x["day"]
+            before = [y["day"] for y in days[:i] if y["day"] < d and _overlap(y["side"], x["side"])]
+            last = max(before, default=None)
+            strain = _last_strain(strains, d, x["exercise_id"], x["side"], t, window)
+            if last is None:
+                if (d - _d(start)).days <= window:
+                    continue           # the record has only begun: everything in it is a first
+                what = "first time on record"
+            elif (d - last).days > window:
+                what = f"first time in {_gap((d - last).days)}"
+            elif strain and last <= strain["onset"]:
+                what = f"first time since {strain['label']} on {_said_day(strain['onset'])}"
+            else:
+                continue
+            said.add((name, x["side"], d))
+            _insert(con, d, "first_time", "exercise", x["name"], side=x["side"], exercise_id=x["exercise_id"],
+                    value=None if last is None else (d - last).days, threshold=window, detail=f"{x['name']}{_on(x['side'])}: {what}")
+    return said
+
+
 def _exercise_flags(con, t: Thresholds, settings: Settings) -> None:
     window = settings.reference_window_days
-    for sessions in _session_tops(con, settings).values():
+    strains = _strains(con)
+    first_times = _first_time_flags(con, t, settings, strains)
+    done = _days_done(con, settings)
+    for (key, _), sessions in _session_tops(con, settings).items():
+        name = key.split("|", 1)[1]
         for i, s in enumerate(sessions):
             common = dict(scope_type="exercise", scope=s["name"], side=s["side"],
                           exercise_id=s["exercise_id"])
-            prior = [x for x in sessions[:i] if 0 < (s["day"] - x["day"]).days <= window]
-            # Intensity: the heaviest load against the heaviest of the last 28 days.
+            strain = _last_strain(strains, s["day"], s["exercise_id"], s["side"], t, window)
+            prior = [x for x in sessions[:i] if 0 < (s["day"] - x["day"]).days <= window
+                     and not (strain and x["day"] <= strain["onset"])]
+            since = f"since {strain['label']} on {_said_day(strain['onset'])}" if strain else "of the 28 days before"
+            # Intensity: the heaviest load against the heaviest of the last 28 days,
+            # or since a strain of what it loads.
             reference = max((x["top"] for x in prior), default=None)
             if reference and s["top"] > reference * t.intensity_jump:
                 ratio = s["top"] / reference
                 _insert(con, s["day"], "intensity_jump", value=ratio, threshold=t.intensity_jump,
-                        detail=f"{s['name']} at {s['top'] / 0.45359237:.0f} lb, {ratio:.2f} times the 28-day heaviest",
+                        detail=f"{s['name']}{_on(s['side'])} at {s['top'] / 0.45359237:.0f} lb, {ratio:.2f} times the heaviest {since}"
+                               f" ({reference / 0.45359237:.0f} lb)",
                         **common)
             # Reps: the top set against the best top set of the last 28 days at the
             # same or a lighter load. For a body-weight exercise reps are the intensity.
@@ -375,8 +465,12 @@ def _exercise_flags(con, t: Thresholds, settings: Settings) -> None:
             if i == 0:
                 continue
             prev = sessions[i - 1]
-            gap = (s["day"] - prev["day"]).days
-            if gap >= t.layoff_days and s["top"] >= prev["top"] * 0.999:
+            # The gap runs from the last day it was done at all, with or without a
+            # load the source could give.
+            last = max(x["day"] for x in done[name] if x["day"] < s["day"] and _overlap(x["side"], s["side"]))
+            gap = (s["day"] - last).days
+            if (gap >= t.layoff_days and s["top"] >= prev["top"] * 0.999
+                    and (name, s["side"], s["day"]) not in first_times):
                 _insert(con, s["day"], "layoff_no_step_back", value=gap, threshold=t.layoff_days,
                         detail=f"{s['name']} resumed after {gap} days at the same or a heavier load",
                         **common)
@@ -415,34 +509,25 @@ def _activity_flags(con, t: Thresholds) -> None:
     span = con.execute("SELECT MIN(day) FROM session WHERE kind != 'gym'").fetchone()[0]
     data_start = _d(span) if span else None
     for activity, sessions in by_type.items():
-        re_entered = None
-        own = _Own(t)
+        re_entered = standing = None
         for i, (d, minutes) in enumerate(sessions):
             earlier = sessions[:i]
             last = earlier[-1][0] if earlier else None
             gap = (d - last).days if last else (d - data_start).days
             if gap >= t.re_entry_days:
-                re_entered = d
+                _re_entry_period(con, t, "activity", activity, None, standing)
+                re_entered, standing = d, None
                 what = f"after {gap} days with none" if last else f"with none in the {gap} days of record before it"
                 _insert(con, d, "re_entry", "activity", activity, value=gap,
                         threshold=t.re_entry_days, detail=f"{activity} {what}")
             elif re_entered and 0 < (d - re_entered).days <= t.re_entry_period_days:
-                _insert(con, d, "re_entry_period", "activity", activity,
-                        value=(d - re_entered).days, threshold=t.re_entry_period_days,
-                        detail=f"{activity} is {_days((d - re_entered).days)} into a return from a layoff")
-            week = sum(m for x, m in sessions[: i + 1] if 0 <= (d - x).days < 7)
-            prior = sum(m for x, m in earlier if 7 <= (d - x).days < 35)
-            ratio = week / (prior / 4) if prior > 0 else None
-            cut = own.unusual(d, ratio) if ratio is not None else None
-            if cut is not None and ratio > t.spike_ratio:
-                _insert(con, d, "spike", "activity", activity, value=ratio, threshold=round(cut, 2),
-                        detail=f"{activity} week of {week:.0f} min is {ratio:.2f} times the mean of the previous four;"
-                               f" its own usual ceiling is {cut:.2f}")
+                standing = (re_entered, d)
             longest = max((m for x, m in earlier if 0 < (d - x).days <= 28), default=0.0)
             if longest > 0 and minutes > longest * t.session_jump:
                 _insert(con, d, "session_jump", "activity", activity, value=minutes / longest,
                         threshold=t.session_jump,
                         detail=f"{activity} session of {minutes:.0f} min against a 28-day longest of {longest:.0f}")
+        _re_entry_period(con, t, "activity", activity, None, standing)
 
 
 def _compensation_flags(con, t: Thresholds) -> None:
