@@ -38,29 +38,6 @@ final class RoundFiveCoreAttackTests: XCTestCase {
     }
     func calfWeek(_ m: AppModel) -> Double { m.tissueWeeks().first { $0.tissue.id == "calf" && $0.side == .left }?.week ?? 0 }
 
-    // MARK: 1. The week limits are not worked out again after an old session is edited
-
-    @MainActor
-    func testEditingASetOfAnOldSessionIsSeenByTheTissuesOwnWeekLimits() async throws {
-        let m = try model()
-        for (i, back) in stride(from: 130, through: 2, by: -2).enumerated() {
-            try session(m, daysAgo: back, "Biceps Curl (Dumbbell)", load: 20, reps: 8 + Double((i * 7) % 9))
-        }
-        let key = "biceps|left"
-        let before = try XCTUnwrap(m.cachedWeekLimits()[key], "enough history for own limits")
-        // A slip found three weeks later: the set was 30 reps of the light curl, typed as 300.
-        let today = Day(clock, in: detroit)
-        let old = try XCTUnwrap(m.workouts.first { $0.startDay == today.adding(-20) })
-        var set = try XCTUnwrap(m.sets(of: old).first)
-        set.reps = 300
-        m.update(set)
-        let fresh = try XCTUnwrap(m.ownWeekLimits()[key])
-        XCTAssertNotEqual(fresh.high, before.high, accuracy: 1e-9, "precondition: the edit moves the limit")
-        let shown = try XCTUnwrap(m.cachedWeekLimits()[key])
-        XCTAssertEqual(shown.high, fresh.high, accuracy: 1e-9,
-                       "the Today screen still judges this week against limits from before the edit (cache keyed on revision, which update(set) does not bump)")
-    }
-
     // MARK: 2. A daily value corrected after a copy with a later stamp arrived is put back
 
     func testABodyWeightCorrectedHereIsNotUndoneByTheCopyItCorrected() throws {

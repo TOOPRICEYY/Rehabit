@@ -41,29 +41,13 @@ public struct PlanGlance: Identifiable, Equatable, Sendable {
     public var id: String { injury.id }
 }
 
-/// Tissue weeks that say the same thing, as one line: left and right
-/// together, and neighbours in one region together.
+/// The week of an injured tissue as one line, left and right together where
+/// both are injured and read the same.
 public struct TissueLine: Identifiable, Equatable, Sendable {
-    public let notes: [TissueWeekNote]
-    public let isInjured: Bool
-    public let reading: TissueWeekNote.Reading?
-    /// "Calf and soleus, Achilles tendon (both sides): above their own usual range, 1.9× to 2× a usual week."
+    public let weeks: [TissueWeek]
+    /// "Calf and soleus (left): 1.9× a usual week."
     public let sentence: String
-    public var id: String { notes.map(\.id).joined(separator: ",") }
-}
-
-/// A tissue's week with what makes it worth a line on the first screen.
-public struct TissueWeekNote: Identifiable, Equatable, Sendable {
-    public enum Reading: String, Sendable { case above, below }
-    public let week: TissueWeek
-    public let isInjured: Bool
-    /// Above or below what this tissue's own weeks have been over the last
-    /// year. Nil when it is neither. With too few weeks for a range of its
-    /// own, above only at twice its usual week, and then `ownLimit` is nil.
-    public let reading: Reading?
-    /// The ratio that only one in twenty of its own earlier weeks went beyond.
-    public let ownLimit: Double?
-    public var id: String { week.id }
+    public var id: String { weeks.map(\.id).joined(separator: ",") }
 }
 
 /// Everything the first screen shows, worked out in one place.
@@ -78,30 +62,17 @@ public struct TodaySummary: Equatable, Sendable {
     public let nextRound: ReminderRound?
     /// Active injuries with a plan, most recent onset first.
     public let plans: [PlanGlance]
-    /// Injured tissues first, then tissues whose week is outside their own usual range.
-    public let tissues: [TissueWeekNote]
-    /// The same, said in as few lines as it takes.
+    /// The week of each injured tissue and side. No other tissue is singled out for
+    /// its week: on a real record a week 1.5 times the usual one came on 39 to 50
+    /// percent of days for a single muscle group, so it says nothing about the day.
+    public let tissues: [TissueWeek]
+    /// The same, in as few lines as it takes.
     public let tissueLines: [TissueLine]
     /// Recovery measures outside the person's own usual range.
     public let recovery: [RecoveryReading]
     /// Sessions recorded twice that wait for a look, and records this version cannot read.
     public let overlaps: Int
     public let unreadable: Int
-}
-
-/// The limits a tissue's week is judged against: its own earlier weeks.
-public struct WeekLimitSettings: Sendable {
-    public var percentile = 0.95        // beyond this share of its own earlier weeks
-    public var historyDays = 365
-    public var lagDays = 14             // the last fortnight is left out, so a bad stretch is not judged against itself
-    public var minValues = 30           // earlier weeks needed before anything is said
-    public var floor = 1.2              // and at least this far from the usual week, either way
-    // A tissue with too few weeks for a range of its own is said to be above
-    // only at twice its usual week (the top of the body map's scale), with at
-    // least two loaded days' worth in the week.
-    public var youngRatio = 2.0
-    public var youngMinWeek = 10.0
-    public init() {}
 }
 
 extension PainRule {
@@ -123,8 +94,6 @@ extension RuleSummary {
 }
 
 extension AppModel {
-    static let weekLimits = WeekLimitSettings()
-
     /// The limits of an injury's plan in a few words each. Empty with none set.
     public func ruleShort(for injury: Injury) -> [String] { injury.plan?.rule?.short ?? [] }
 
@@ -187,148 +156,49 @@ extension AppModel {
         save(current)
     }
 
-    /// For each tissue and side, the weekly ratios (this week against the mean
-    /// of the four before) that only one in twenty of its own earlier weeks
-    /// went below or above. Only tissues with enough history are in it.
-    func ownWeekLimits() -> [String: (low: Double, high: Double)] {
-        let settings = AppModel.weekLimits
-        let today = Day(now(), in: zone)
-        let from = today.adding(-settings.historyDays - 35 - 28)
-        let days = fullTissueDays(from: from, through: today)
-        var series: [String: [Day: Double]] = [:]
-        for d in days where d.dose > 0 { series[d.tissue + "|" + d.side.rawValue, default: [:]][d.day] = d.dose }
-        var out: [String: (low: Double, high: Double)] = [:]
-        // The ledger fills the 28 days before the first step reading at the
-        // median. Those days are an estimate: a record that begins with them
-        // begins, for this purpose, at the first reading.
-        let firstSteps = firstStepDay
-        for (key, byDay) in series {
-            guard var first = byDay.keys.min() else { continue }
-            if let firstSteps, first == firstSteps.adding(-28) { first = firstSteps }
-            var ratios: [Double] = []
-            // As the service's weekly spike: judged on days the tissue was loaded,
-            // once five weeks of its record lie behind the day.
-            for day in byDay.keys where day.days(since: first) >= 34 {
-                let age = today.days(since: day)
-                guard age >= settings.lagDays, age <= settings.historyDays else { continue }
-                var week = 0.0, prior = 0.0, loaded = 0
-                for back in 0..<35 {
-                    guard let dose = byDay[day.adding(-back)] else { continue }
-                    if back < 7 { week += dose } else { prior += dose; loaded += 1 }
-                }
-                if prior > 0, loaded >= 2 { ratios.append(week / (prior / 4)) }
-            }
-            guard ratios.count >= settings.minValues else { continue }
-            ratios.sort()
-            let high = ratios[min(ratios.count - 1, Int(settings.percentile * Double(ratios.count)))]
-            let low = ratios[Int((1 - settings.percentile) * Double(ratios.count))]
-            out[key] = (low, high)
-        }
-        return out
-    }
-
-    /// Tissue weeks worth a line: every injured tissue and side loaded or usually
-    /// loaded, then any other whose week is outside what its own weeks have
-    /// been (beyond 19 in 20 of them, and at least a fifth from usual).
-    public func notableTissueWeeks() -> [TissueWeekNote] {
+    /// The week of every injured tissue and side that was loaded or usually is.
+    public func injuredTissueWeeks() -> [TissueWeek] {
         let injured = injuredTissueSides
-        let limits = cachedWeekLimits()
-        let floor = AppModel.weekLimits.floor
-        var out: [TissueWeekNote] = []
-        for week in tissueWeeks() {
-            let hurt = injured[week.tissue.id]?.contains(week.side) ?? false
-            var reading: TissueWeekNote.Reading?, limit: Double?
-            if let ratio = week.ratio, let own = limits[week.id] {
-                if ratio > own.high, ratio > floor { reading = .above; limit = own.high }
-                else if ratio < own.low, ratio < 1 / floor { reading = .below; limit = own.low }
-            } else if let ratio = week.ratio, ratio >= AppModel.weekLimits.youngRatio, week.week >= AppModel.weekLimits.youngMinWeek {
-                reading = .above           // no range of its own yet: `ownLimit` stays nil
-            }
-            if hurt || reading != nil { out.append(TissueWeekNote(week: week, isInjured: hurt, reading: reading, ownLimit: limit)) }
-        }
-        return out.sorted { a, b in
-            if a.isInjured != b.isInjured { return a.isInjured }
-            return (a.week.tissue.region, a.week.tissue.name, a.week.side.rawValue) < (b.week.tissue.region, b.week.tissue.name, b.week.side.rawValue)
-        }
+        return tissueWeeks().filter { injured[$0.tissue.id]?.contains($0.side) ?? false }
+            .sorted { ($0.tissue.region, $0.tissue.name, $0.side.rawValue) < ($1.tissue.region, $1.tissue.name, $1.side.rawValue) }
     }
 
-    /// Notable tissue weeks in as few lines as say it. An injured tissue has
-    /// a line of its own, left and right together when both are injured and
-    /// read the same. The rest are grouped by what is said of them and by
-    /// region: twelve tissues above their usual range after one long day are
-    /// one event, not twenty-four lines.
-    public func tissueLines(_ notes: [TissueWeekNote]) -> [TissueLine] {
-        func times(_ value: Double) -> String {
-            let rounded = (value * 10).rounded() / 10
-            return (rounded == rounded.rounded() ? String(Int(rounded)) : String(rounded)) + "×"
+    /// Those weeks as sentences: how the week compares with a usual one, and nothing about what that means.
+    public func tissueLines(_ weeks: [TissueWeek]) -> [TissueLine] {
+        func said(_ week: TissueWeek) -> String {
+            if let ratio = week.ratio {
+                let rounded = (ratio * 10).rounded() / 10
+                return "\(rounded == rounded.rounded() ? String(Int(rounded)) : String(rounded))× a usual week"
+            }
+            if week.isNew { return "loaded this week after four weeks of none" }
+            return week.usualWeek == nil ? "no usual week to compare with yet" : "no load this week or in the four before"
         }
-        func sides(_ notes: [TissueWeekNote]) -> String {
-            let found = Set(notes.map(\.week.side))
-            return found.contains(.left) && found.contains(.right) ? "both sides" : (found.first?.rawValue ?? "")
+        var byTissue: [String: [TissueWeek]] = [:], order: [String] = []
+        for week in weeks {
+            if byTissue[week.tissue.id] == nil { order.append(week.tissue.id) }
+            byTissue[week.tissue.id, default: []].append(week)
         }
-        func names(_ notes: [TissueWeekNote]) -> String {
-            var seen: [String] = []
-            for note in notes where !seen.contains(note.week.tissue.name) { seen.append(note.week.tissue.name) }
-            return seen.joined(separator: ", ")
-        }
-        func ratios(_ notes: [TissueWeekNote]) -> String? {
-            let values = notes.compactMap(\.week.ratio)
-            guard let low = values.min(), let high = values.max() else { return nil }
-            return times(low) == times(high) ? "\(times(high)) a usual week" : "\(times(low)) to \(times(high)) a usual week"
-        }
-        func said(_ note: TissueWeekNote) -> String {
-            let young = note.reading != nil && note.ownLimit == nil
-            let range = young ? "" : note.reading.map { $0 == .above ? "above its own usual range, " : "below its own usual range, " } ?? ""
-            if let ratio = note.week.ratio { return range + "\(times(ratio)) a usual week" + (young ? " (too few weeks yet for a range of its own)" : "") }
-            if note.week.isNew { return "loaded this week after four weeks of none" }
-            return note.week.usualWeek == nil ? "no usual week to compare with yet" : "no load this week or in the four before"
-        }
-        var lines: [TissueLine] = []
-        // Injured: one line a tissue; both sides in it when they say the same.
-        var injured: [String: [TissueWeekNote]] = [:], order: [String] = []
-        for note in notes where note.isInjured {
-            if injured[note.week.tissue.id] == nil { order.append(note.week.tissue.id) }
-            injured[note.week.tissue.id, default: []].append(note)
-        }
-        for id in order {
-            let pair = injured[id] ?? []
+        return order.flatMap { id -> [TissueLine] in
+            let pair = byTissue[id] ?? []
             let groups = Set(pair.map(said)).count == 1 ? [pair] : pair.map { [$0] }
-            for group in groups {
-                lines.append(TissueLine(notes: group, isInjured: true, reading: group[0].reading,
-                                        sentence: "\(names(group)) (\(sides(group))): \(said(group[0]))."))
+            return groups.map { group in
+                let sides = Set(group.map(\.side))
+                let where_ = sides.isSuperset(of: [.left, .right]) ? "both sides" : group[0].side.rawValue
+                return TissueLine(weeks: group, sentence: "\(group[0].tissue.name) (\(where_)): \(said(group[0])).")
             }
         }
-        // The rest: by reading, then region.
-        struct Key: Hashable { let reading: TissueWeekNote.Reading; let region: String; let young: Bool }
-        var groups: [Key: [TissueWeekNote]] = [:], keys: [Key] = []
-        for note in notes where !note.isInjured {
-            guard let reading = note.reading else { continue }
-            let key = Key(reading: reading, region: note.week.tissue.region, young: note.ownLimit == nil)
-            if groups[key] == nil { keys.append(key) }
-            groups[key, default: []].append(note)
-        }
-        for key in keys {
-            let group = groups[key] ?? []
-            let many = Set(group.map(\.week.tissue.id)).count > 1 || Set(group.map(\.week.side)).count > 1
-            let range = key.young ? "well above \(many ? "their" : "its") usual week (too few weeks yet for a range of \(many ? "their" : "its") own)"
-                : "\(key.reading == .above ? "above" : "below") \(many ? "their" : "its") own usual range"
-            let amount = ratios(group).map { ", \($0)" } ?? ""
-            lines.append(TissueLine(notes: group, isInjured: false, reading: key.reading,
-                                    sentence: "\(names(group)) (\(sides(group))): \(range)\(amount)."))
-        }
-        return lines
     }
 
     /// Everything the first screen shows.
     public func today() -> TodaySummary {
         let day = Day(now(), in: zone)
-        let notable = notableTissueWeeks()
+        let injured = injuredTissueWeeks()
         return TodaySummary(
             day: day, workoutInProgress: active != nil,
             doneToday: workouts.filter { $0.startDay == day }.sorted { $0.start < $1.start },
             suggestion: suggestedSession, due: checkInRound, nextRound: reminderRounds.first,
             plans: injuries.filter(\.isActive).compactMap(planGlance),
-            tissues: notable, tissueLines: tissueLines(notable), recovery: recoveryReadings().filter(\.isOutsideUsual),
+            tissues: injured, tissueLines: tissueLines(injured), recovery: recoveryReadings().filter(\.isOutsideUsual),
             overlaps: sessionOverlaps.count + activityOverlaps.count, unreadable: unreadableCount)
     }
 }

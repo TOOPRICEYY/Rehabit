@@ -145,7 +145,7 @@ def import_export(con: sqlite3.Connection, path: str | Path, profile: Profile) -
     raw = json.loads(Path(path).read_text())
     if raw.get("schemaVersion", 1) > SUPPORTED_SCHEMA:
         raise ValueError("this export was written by a newer version of the app")
-    for table in ("set_entry", "session", "pain_check"):
+    for table in ("set_entry", "session", "pain_check", "pain_expected"):
         con.execute(f"DELETE FROM {table} WHERE source = ?", (SOURCE,))
     # The phone's own daily values are taken out and read again. They are the
     # rows with no unit: a log's own import (Garmin's daily file) writes one,
@@ -199,6 +199,11 @@ def import_export(con: sqlite3.Connection, path: str | Path, profile: Profile) -
              _number(activity.get("maxHeartRate"), 20, 260), counts_as,
              _number(activity.get("steps"), 0, 200_000)))
         counts["sessions"] += 1
+        expected = w.get("expectedPain") if isinstance(w.get("expectedPain"), dict) else {}
+        for injury, pain in expected.items():
+            if _number(pain, 0, 10) is not None:
+                con.execute("INSERT INTO pain_expected(session_id, injury_id, pain, source) VALUES (?,?,?,?)",
+                            ("app:" + w["id"], "app:" + injury, _number(pain, 0, 10), SOURCE))
 
     for s in raw.get("sets", []):
         if s["workoutID"] not in kept:
@@ -216,8 +221,8 @@ def import_export(con: sqlite3.Connection, path: str | Path, profile: Profile) -
             "INSERT INTO set_entry(id, session_id, day, position, exercise_id, source_exercise,"
             " granularity, side, side_inferred, kind, set_count, reps, hold_seconds, load_value, load_unit,"
             " load_convention, load_kg, load_max_kg, set_type, rpe, pain, notes, source, tempo,"
-            " peak_hr, avg_hr, duration_seconds, rest_after_seconds)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " peak_hr, avg_hr, duration_seconds, rest_after_seconds, pain_injury_id)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             ("app:" + s["id"], "app:" + s["workoutID"], s["workoutDay"], s.get("position", 0),
              pattern, s["exercise"], "estimated" if estimated else "set", s.get("side", "both"), 1 if s.get("sideInferred") else 0,
              s.get("kind", "reps"), 1,
@@ -227,7 +232,8 @@ def import_export(con: sqlite3.Connection, path: str | Path, profile: Profile) -
              None if rir is None else 10 - rir, _number(s.get("pain"), 0, 10), s.get("notes") or None, SOURCE,
              s.get("tempo") if isinstance(s.get("tempo"), str) else None,
              _number(s.get("peakHeartRate"), 20, 260), _number(s.get("averageHeartRate"), 20, 260),
-             _number(s.get("durationSeconds"), 0, 86_400), _number(s.get("restAfterSeconds"), 0, 86_400)))
+             _number(s.get("durationSeconds"), 0, 86_400), _number(s.get("restAfterSeconds"), 0, 86_400),
+             "app:" + s["painInjuryID"] if isinstance(s.get("painInjuryID"), str) else None))
         counts["sets"] += 1
         if estimated:
             counts["estimated_sets"] = counts.get("estimated_sets", 0) + 1

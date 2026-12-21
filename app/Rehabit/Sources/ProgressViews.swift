@@ -305,6 +305,9 @@ struct SettlingSection: View {
                         Text(item.injury.label).font(.subheadline.weight(.semibold))
                         Text(item.baseline.map { "Before the session: \(Format.number($0))" } ?? "No reading before the session")
                             .font(.caption).foregroundStyle(.secondary)
+                        if let expected = item.expected {
+                            Text("Expected for the next morning: \(Format.number(expected))").font(.caption)
+                        }
                         if let during = item.during {
                             Text("Highest during the session: \(Format.number(during))").font(.caption)
                         }

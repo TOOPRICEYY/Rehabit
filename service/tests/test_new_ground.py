@@ -134,3 +134,17 @@ def test_new_ground_says_how_many_training_days_had_a_step(con):
     firsts = digest.statements(con, _at(60).isoformat(), _at(60).isoformat(), kind="first_time")
     assert [s["statement"] for s in firsts] == ["Dumbbell Press (right): first time in 45 days."]
     assert "spike" not in replay.KINDS and "first_time" in replay.KINDS
+
+
+def test_expected_pain_and_the_site_of_a_sets_pain_come_in_beside_the_readings(con, profile, tmp_path):
+    from rehabit.importers import app
+    from tests.test_round5_attack import _export, _set, _workout
+    workout = _workout("w1", "2025-03-05", "Push")
+    workout["expectedPain"] = {"pec": 3, "bad": "x"}
+    sets = [_set("s1", "w1", "2025-03-05"), _set("s2", "w1", "2025-03-05")]
+    sets[0]["pain"], sets[0]["painInjuryID"] = 2, "pec"
+    for _ in range(2):                                                       # a second export replaces the first
+        app.import_export(con, _export(tmp_path / "x.json", [workout], sets), profile)
+    assert [tuple(r) for r in con.execute("SELECT session_id, injury_id, pain FROM pain_expected")] == [("app:w1", "app:pec", 3)]
+    assert [r[0] for r in con.execute("SELECT pain_injury_id FROM set_entry ORDER BY id")] == ["app:pec", None]
+    assert con.execute("SELECT COUNT(*) FROM pain_check").fetchone()[0] == 0

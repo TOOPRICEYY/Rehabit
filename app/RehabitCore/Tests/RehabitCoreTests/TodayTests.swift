@@ -111,57 +111,25 @@ final class TodayTests: XCTestCase {
         XCTAssertEqual(after.lastSession?.duringOutcome, .within)
     }
 
-    /// A year of walking between 7,000 and 9,000 steps a day, then a week of
-    /// 16,000. The calf's week is above anything its own weeks have been, and
-    /// says so. The same year with an ordinary last week says nothing, and a
-    /// fixed band of 0.7 to 1.3 is not what decides it.
+    /// A week at twice the usual steps is on the body map. It is not singled out on
+    /// the first screen, which lists the weeks of injured tissues alone and gives
+    /// the ratio with no judgement.
     @MainActor
-    func testATissueWeekIsJudgedAgainstItsOwnWeeks() async throws {
-        func walked(lastWeek: Double?) throws -> AppModel {
-            let m = try model()
-            let today = Day(clock, in: zone)
-            m.saveDailyMetrics((0..<400).map { back in
-                let usual = 7000 + Double((back * 7919) % 2001)
-                return DailyMetric(day: today.adding(-back), metric: MetricName.steps, value: back < 7 ? (lastWeek ?? usual) : usual, source: "phone")
-            })
-            return m
-        }
-        let ordinary = try walked(lastWeek: nil)
-        XCTAssertTrue(ordinary.notableTissueWeeks().isEmpty)
-        XCTAssertFalse(ordinary.ownWeekLimits().isEmpty)
-        let big = try walked(lastWeek: 16_000)
-        let notes = big.notableTissueWeeks()
-        let calf = try XCTUnwrap(notes.first { $0.week.tissue.id == "calf" && $0.week.side == .left })
-        XCTAssertEqual(calf.reading, .above); XCTAssertFalse(calf.isInjured)
-        XCTAssertEqual(try XCTUnwrap(calf.week.ratio), 2, accuracy: 0.05)
-        XCTAssertLessThan(try XCTUnwrap(calf.ownLimit), 1.3)
-        // An injured tissue is always listed, first, whatever its week.
-        ordinary.save(Injury(label: "Left calf", side: .left, onset: Day("2026-11-01")!, tissues: ["calf"]))
-        let listed = ordinary.today().tissues
-        XCTAssertEqual(listed.map(\.week.id), ["calf|left"])
-        XCTAssertEqual(listed.first?.isInjured, true); XCTAssertNil(listed.first?.reading)
-    }
-
-    /// With under thirty earlier weeks to go by there is no range of its own:
-    /// only a week of twice the usual is said, and as that, with no limit given.
-    @MainActor
-    func testAShortRecordSaysOnlyAWeekOfTwiceTheUsual() async throws {
-        func walked(lastWeek: Double) throws -> AppModel {
-            let m = try model()
-            let today = Day(clock, in: zone)
-            m.saveDailyMetrics((0..<60).map { DailyMetric(day: today.adding(-$0), metric: MetricName.steps, value: $0 < 7 ? lastWeek : 8000, source: "phone") })
-            return m
-        }
-        let half = try walked(lastWeek: 12_000)                              // one and a half times: nothing is said
-        XCTAssertTrue(half.ownWeekLimits().isEmpty)
-        XCTAssertTrue(half.notableTissueWeeks().isEmpty)
-        let double = try walked(lastWeek: 16_000)
-        let calf = try XCTUnwrap(double.notableTissueWeeks().first { $0.week.tissue.id == "calf" && $0.week.side == .left })
-        XCTAssertEqual(try XCTUnwrap(calf.week.ratio), 2, accuracy: 0.01)
-        XCTAssertEqual(calf.reading, .above); XCTAssertNil(calf.ownLimit)
-        let line = try XCTUnwrap(double.today().tissueLines.first { $0.notes.contains { $0.week.tissue.id == "calf" } })
-        XCTAssertTrue(line.sentence.contains("too few weeks yet"), line.sentence)
-        XCTAssertFalse(line.sentence.contains("own usual range"), line.sentence)
+    func testOnlyInjuredTissuesWeeksAreListedAndTheRatioIsNoAlarm() async throws {
+        let m = try model()
+        let today = Day(clock, in: zone)
+        m.saveDailyMetrics((0..<400).map { back in
+            DailyMetric(day: today.adding(-back), metric: MetricName.steps, value: back < 7 ? 16_000 : 8000, source: "phone")
+        })
+        XCTAssertTrue(m.today().tissues.isEmpty); XCTAssertTrue(m.today().tissueLines.isEmpty)
+        m.save(Injury(label: "Left calf", side: .left, onset: Day("2026-11-01")!, tissues: ["calf"]))
+        XCTAssertEqual(m.today().tissues.map(\.id), ["calf|left"])
+        let line = try XCTUnwrap(m.today().tissueLines.first)
+        XCTAssertTrue(line.sentence.hasSuffix("(left): 2× a usual week."), line.sentence)
+        // Both calves injured and alike are one line.
+        m.save(Injury(label: "Right calf", side: .right, onset: Day("2026-11-01")!, tissues: ["calf"]))
+        XCTAssertEqual(m.today().tissueLines.count, 1)
+        XCTAssertTrue(m.today().tissueLines[0].sentence.contains("(both sides)"))
     }
 
     // MARK: The plan's session
@@ -210,32 +178,6 @@ final class TodayTests: XCTestCase {
         XCTAssertNil(m.today().plans.first?.routine); XCTAssertNil(m.today().plans.first?.sessionsText)
         m.setPlanRoutine(nil, timesAWeek: nil, for: try XCTUnwrap(m.injuries.first))
         XCTAssertNil(m.injuries.first?.plan)
-    }
-
-    // MARK: Few lines
-
-    /// One week of long days puts seven leg tissues, left and right, above
-    /// their own usual range. That is one thing that happened, and reads as a
-    /// line for each region, not fourteen.
-    @MainActor
-    func testOneBigWeekReadsAsALineForEachRegion() async throws {
-        let m = try model()
-        let today = Day(clock, in: zone)
-        m.saveDailyMetrics((0..<400).map { back in
-            DailyMetric(day: today.adding(-back), metric: MetricName.steps,
-                        value: back < 7 ? 17_000 : 7000 + Double((back * 7919) % 2001), source: "phone")
-        })
-        m.save(Injury(label: "Left calf", side: .left, onset: Day("2026-11-01")!, tissues: ["calf"]))
-        let summary = m.today()
-        XCTAssertGreaterThanOrEqual(summary.tissues.count, 10)
-        XCTAssertLessThanOrEqual(summary.tissueLines.count, 4)
-        XCTAssertEqual(summary.tissueLines.flatMap(\.notes).count, summary.tissues.count, "every note is in exactly one line")
-        let first = try XCTUnwrap(summary.tissueLines.first)
-        XCTAssertTrue(first.isInjured)
-        XCTAssertTrue(first.sentence.hasSuffix("(left): above its own usual range, 2.1× a usual week."), first.sentence)
-        let lower = try XCTUnwrap(summary.tissueLines.first { !$0.isInjured && $0.notes.contains { $0.week.tissue.id == "achilles" } })
-        XCTAssertTrue(lower.sentence.contains("(both sides): above their own usual range, 2.1× a usual week."), lower.sentence)
-        for line in summary.tissueLines { XCTAssertFalse(line.sentence.lowercased().contains("should"), line.sentence) }
     }
 
     // MARK: A session at a glance

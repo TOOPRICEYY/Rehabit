@@ -47,6 +47,8 @@ public struct SessionSettling: Equatable, Sendable {
     public let readings: [PainCheck]
     /// The highest pain recorded on a set of the session that loaded the injury. Nil if none was.
     public let during: Double?
+    /// The pain expected the next morning, said before the session. Nil when not said.
+    public let expected: Double?
     /// Questions asked in that time, answered or not. Flare-ups are readings but were not asked.
     public let asked: Int
     /// Nil without a baseline to settle back to.
@@ -227,12 +229,43 @@ extension AppModel {
     }
 
     /// The highest pain recorded on sets that load an injury (a tissue share of
-    /// 0.25 or more, on its side), whether or not it is still active.
+    /// 0.25 or more, on its side), whether or not it is still active. Pain the
+    /// person placed in one injury counts for that one alone.
     func setPain(in sets: [WorkoutSet], for injury: Injury) -> Double? {
         var loaded = injury
         loaded.resolvedOn = nil
-        return sets.filter { $0.pain != nil && !schedule.injuriesLoaded(by: [$0], injuries: [loaded], library: library).isEmpty }
+        let known = Set(injuries.map(\.id))
+        return sets.filter { set in
+            guard set.pain != nil else { return false }
+            if let said = set.painInjuryID, known.contains(said) { return said == injury.id }
+            return !schedule.injuriesLoaded(by: [set], injuries: [loaded], library: library).isEmpty
+        }
             .compactMap(\.pain).max()
+    }
+
+    /// The active injuries a set's pain could be in, the one whose tissue it loads most first.
+    public func painSites(for set: WorkoutSet) -> [Injury] {
+        let shares = Dictionary((library.pattern(set.pattern)?.links ?? []).map { ($0.tissue, $0.share) }, uniquingKeysWith: max)
+        func share(_ injury: Injury) -> Double { injury.tissues.compactMap { shares[$0] }.max() ?? 0 }
+        return schedule.injuriesLoaded(by: [set], injuries: injuries, library: library)
+            .sorted { (share($1), $0.label) < (share($0), $1.label) }
+    }
+
+    /// The injuries the workout in progress loads, for saying what pain is expected
+    /// after it. Empty once a set is done: from then on it is no longer an expectation.
+    public var expectablePain: [Injury] {
+        guard active != nil, !activeSets.contains(where: \.isDone) else { return [] }
+        return schedule.injuriesLoaded(by: activeSets, injuries: injuries, library: library).sorted { $0.label < $1.label }
+    }
+
+    /// Sets or clears the pain expected the next morning, before the first set is done.
+    public func setExpectedPain(_ pain: Double?, for injury: Injury) {
+        guard expectablePain.contains(where: { $0.id == injury.id }) else { return }
+        changeActive { workout in
+            var said = workout.expectedPain ?? [:]
+            said[injury.id] = pain.flatMap(AppModel.cleanPain)
+            workout.expectedPain = said.isEmpty ? nil : said
+        }
     }
 
     /// A question can be answered while it is still there: stored and not
@@ -372,6 +405,7 @@ extension AppModel {
             let baseline = before?.pain
             return SessionSettling(injury: injury, baseline: baseline, readings: readings,
                                    during: setPain(in: sets(of: workout), for: injury),
+                                   expected: workout.expectedPain?[injury.id],
                                    asked: after.filter { $0.moment != .flare }.count,
                                    summary: baseline.map { SettlingSummary(checks: after, baseline: $0, sessionEnd: end) })
         }.sorted { $0.injury.label < $1.injury.label }

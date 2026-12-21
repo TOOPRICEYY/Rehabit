@@ -2,8 +2,9 @@ import Charts
 import RehabitCore
 import SwiftUI
 
-/// Load on the injured side per day (and the other side, lighter), with the
-/// day's pain range on a 0 to 10 scale at the right and flare-ups marked.
+/// Load on the injured side per day (and the other side, lighter), and under
+/// it the day's pain on its own 0 to 10 scale. Two panels over one set of days:
+/// drawn on top of each other they would look like cause and effect.
 struct LoadPainChart: View {
     /// What the bars count.
     enum Measure: String, CaseIterable { case effectiveReps, weightMoved }
@@ -27,8 +28,7 @@ struct LoadPainChart: View {
     var body: some View {
         let days = model.timeline(for: injury, days: weeks * 7)
         let unit = model.profile.unit.rawValue
-        let top = max(days.map { let a = amounts($0); return max(a.injured, a.other ?? 0) }.max() ?? 0, 1)
-        let scale = top / 10           // pain 10 sits at the top of the load axis
+        let span = Format.date(days.first?.day ?? Day(Date()))...Format.date((days.last?.day ?? Day(Date())).adding(1))
         let sideName = injury.side == .both ? (measure == .weightMoved ? "Weight moved" : "Load") : "\(Format.side(injury.side)) side"
         VStack(alignment: .leading, spacing: 10) {
             PeriodPicker(weeks: $weeks)
@@ -55,27 +55,6 @@ struct LoadPainChart: View {
                             .foregroundStyle(by: .value("Series", "Other side"))
                             .position(by: .value("Side", "other"))
                     }
-                    if let low = d.painLow, let high = d.painHigh {
-                        RuleMark(x: .value("Day", date, unit: .day), yStart: .value("Pain", low * scale),
-                                 yEnd: .value("Pain", max(high, low + 0.15) * scale))
-                            .lineStyle(StrokeStyle(lineWidth: 4, lineCap: .round))
-                            .foregroundStyle(Color.pink)
-                        PointMark(x: .value("Day", date, unit: .day), y: .value("Pain", high * scale))
-                            .symbolSize(30)
-                            .foregroundStyle(Color.pink)
-                    }
-                    if let during = d.setPain {
-                        PointMark(x: .value("Day", date, unit: .day), y: .value("Pain", during * scale))
-                            .symbol(.triangle)
-                            .symbolSize(50)
-                            .foregroundStyle(Color.purple)
-                    }
-                    if let flare = d.flare {
-                        PointMark(x: .value("Day", date, unit: .day), y: .value("Pain", flare * scale))
-                            .symbol(.diamond)
-                            .symbolSize(70)
-                            .foregroundStyle(Color.orange)
-                    }
                 }
                 if let selected {
                     RuleMark(x: .value("Day", selected, unit: .day))
@@ -89,26 +68,11 @@ struct LoadPainChart: View {
                     selected = Format.date(last.day)
                 }
             }
-            .chartYAxis {
-                AxisMarks(position: .leading)
-                AxisMarks(position: .trailing, values: [0, 5, 10].map { $0 * scale }) { value in
-                    AxisGridLine().foregroundStyle(.clear)
-                    AxisValueLabel {
-                        if let v = value.as(Double.self) { Text("pain \(Int((v / scale).rounded()))").foregroundStyle(Color.pink) }
-                    }
-                }
-            }
-            .chartOverlay { proxy in
-                GeometryReader { geo in
-                    Rectangle().fill(Color.clear).contentShape(Rectangle())
-                        .gesture(SpatialTapGesture().onEnded { tap in
-                            guard let plot = proxy.plotFrame else { return }
-                            let x = tap.location.x - geo[plot].origin.x
-                            selected = proxy.value(atX: x, as: Date.self)
-                        })
-                }
-            }
-            .frame(height: 220)
+            .chartXScale(domain: span)
+            .chartYAxis { AxisMarks(position: .leading) { _ in AxisGridLine(); AxisValueLabel().font(.caption2) } }
+            .chartXAxis(.hidden)
+            .chartOverlay { proxy in tapToSelect(proxy) }
+            .frame(height: 140)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(measure == .weightMoved ? "Weight moved in \(unit)" : "Effective reps") on the \(injury.side == .both ? "injury" : sideName.lowercased()) and pain over \(weeks) weeks")
             .accessibilityValue(detailText(days) ?? "No day chosen")
@@ -125,6 +89,44 @@ struct LoadPainChart: View {
                 }
             }
 
+            Text("Pain, 0 to 10").font(.caption).foregroundStyle(.secondary)
+            Chart {
+                ForEach(days) { d in
+                    let date = Format.date(d.day)
+                    if let low = d.painLow, let high = d.painHigh {
+                        RuleMark(x: .value("Day", date, unit: .day), yStart: .value("Pain", low),
+                                 yEnd: .value("Pain", max(high, low + 0.15)))
+                            .lineStyle(StrokeStyle(lineWidth: 4, lineCap: .round))
+                            .foregroundStyle(Color.pink)
+                        PointMark(x: .value("Day", date, unit: .day), y: .value("Pain", high))
+                            .symbolSize(30)
+                            .foregroundStyle(Color.pink)
+                    }
+                    if let during = d.setPain {
+                        PointMark(x: .value("Day", date, unit: .day), y: .value("Pain", during))
+                            .symbol(.triangle)
+                            .symbolSize(50)
+                            .foregroundStyle(Color.purple)
+                    }
+                    if let flare = d.flare {
+                        PointMark(x: .value("Day", date, unit: .day), y: .value("Pain", flare))
+                            .symbol(.diamond)
+                            .symbolSize(70)
+                            .foregroundStyle(Color.orange)
+                    }
+                }
+                if let selected {
+                    RuleMark(x: .value("Day", selected, unit: .day))
+                        .foregroundStyle(Color.secondary.opacity(0.4))
+                }
+            }
+            .chartXScale(domain: span)
+            .chartYScale(domain: 0...10)
+            .chartYAxis { AxisMarks(position: .leading, values: [0, 5, 10]) { _ in AxisGridLine(); AxisValueLabel().font(.caption2) } }
+            .chartOverlay { proxy in tapToSelect(proxy) }
+            .frame(height: 110)
+            .accessibilityHidden(true)          // its numbers are in the day's line, read with the chart above
+
             dayDetail(days)
             HStack(spacing: 14) {
                 legend(Color.pink, "pain range", line: true)
@@ -135,6 +137,16 @@ struct LoadPainChart: View {
                 legend(Color.orange, "flare-up", line: false)
             }
             .font(.caption)
+        }
+    }
+
+    private func tapToSelect(_ proxy: ChartProxy) -> some View {
+        GeometryReader { geo in
+            Rectangle().fill(Color.clear).contentShape(Rectangle())
+                .gesture(SpatialTapGesture().onEnded { tap in
+                    guard let plot = proxy.plotFrame else { return }
+                    selected = proxy.value(atX: tap.location.x - geo[plot].origin.x, as: Date.self)
+                })
         }
     }
 

@@ -78,21 +78,19 @@ final class CheckInTests: XCTestCase {
         let m = try model()
         m.save(Injury(label: "Quad", side: .right, onset: Day("2026-05-01")!, tissues: ["quads"]))
         let first = session(m, "Single-Leg Extension (Machine)", side: .right)
-        // A morning session: next morning (8:00) and 24 hours (10:00) are one reading, the morning kept.
-        XCTAssertEqual(m.checks.map(\.moment), [.afterSession, .evening, .nextMorning, .hours48])
+        XCTAssertEqual(m.checks.map(\.moment), [.afterSession, .nextMorning])
 
         clock = at("2026-11-17 10:30")
         session(m, "Single-Leg Extension (Machine)", side: .right)
-        // The first session's 48-hour question falls on Wednesday at 10:00, the second's next
-        // morning at 8:00 and 24 hours at 10:30. They are one reading: Wednesday asks about the
-        // quad once, at 8:00, and the day's own morning question is not asked on top.
+        // Wednesday asks about the quad once, at 8:00, as the second session's next morning:
+        // the day's own morning question is not asked on top.
         let wednesday = m.upcomingChecks.filter { $0.dueDay == Day("2026-11-18") }
         XCTAssertEqual(wednesday.map(\.moment), [.nextMorning])
         XCTAssertEqual(wednesday.map(\.dueAt), [at("2026-11-18 08:00")])
-        // Thursday's 48-hour question (10:30) is the same reading as that day's morning question.
+        // Thursday is covered by its own morning question.
         XCTAssertEqual(m.upcomingChecks.filter { $0.dueDay == Day("2026-11-19") }.map(\.dueAt), [at("2026-11-19 08:00")])
         XCTAssertEqual(m.reminderRounds.prefix(3).map(\.fireAt),
-                       [at("2026-11-17 16:30"), at("2026-11-18 08:00"), at("2026-11-19 08:00")])
+                       [at("2026-11-18 08:00"), at("2026-11-19 08:00"), at("2026-11-20 08:00")])
         XCTAssertTrue(m.upcomingChecks.contains { $0.dueDay == Day("2026-11-20") && $0.moment == .baseline })
 
         // Wednesday 10:05, not yet answered: still one question about the quad.
@@ -101,9 +99,13 @@ final class CheckInTests: XCTestCase {
         m.answer(m.dueChecks[0], pain: 2)
         XCTAssertTrue(m.dueChecks.isEmpty)
         XCTAssertFalse(m.upcomingChecks.contains { $0.dueDay == Day("2026-11-18") })
-        // With the morning question off, Thursday's 48-hour question stands by itself.
+        // With the morning question off, a session is followed two days on as well.
         m.profile.dailyCheckIn = false
-        XCTAssertEqual(m.upcomingChecks.filter { $0.dueDay == Day("2026-11-19") }.map(\.dueAt), [at("2026-11-19 10:30")])
+        XCTAssertTrue(m.upcomingChecks.isEmpty)
+        session(m, "Single-Leg Extension (Machine)", side: .right)
+        XCTAssertEqual(m.upcomingChecks.map(\.moment), [.nextMorning, .hours48])
+        XCTAssertEqual(m.upcomingChecks.map(\.dueAt), [at("2026-11-19 08:00"), at("2026-11-20 10:05")])
+        m.deleteWorkout(try XCTUnwrap(m.workouts.first))
         XCTAssertEqual(first.id, m.workouts.last?.id)
     }
 
@@ -148,16 +150,13 @@ final class CheckInTests: XCTestCase {
         let m = try model()
         m.save(Injury(label: "Quad", side: .right, onset: Day("2026-05-01")!, tissues: ["quads"]))
         var workout = session(m, "Single-Leg Extension (Machine)", side: .right)
-        XCTAssertEqual(m.checks.map(\.moment), [.afterSession, .nextMorning, .hours24, .hours48])
+        XCTAssertEqual(m.checks.map(\.moment), [.afterSession, .nextMorning])
         // It was really done at half past nine in the morning.
         workout.start = at("2026-11-16 09:00"); workout.end = at("2026-11-16 09:30")
         m.update(workout)
-        // "Right after" lapsed hours ago and is not asked. The evening question (15:30) is still
-        // within reach, and the rest follow the new end; 24 hours falls on the morning question.
-        XCTAssertEqual(m.checks.map(\.moment), [.evening, .nextMorning, .hours48])
-        XCTAssertEqual(m.checks.map(\.dueAt),
-                       [at("2026-11-16 15:30"), at("2026-11-17 08:00"), at("2026-11-18 09:30")])
-        XCTAssertEqual(m.dueChecks.map(\.moment), [.evening])
+        // "Right after" lapsed hours ago and is not asked. The next morning stands.
+        XCTAssertEqual(m.checks.map(\.moment), [.nextMorning])
+        XCTAssertEqual(m.checks.map(\.dueAt), [at("2026-11-17 08:00")])
     }
 
     func testTheDailyQuestionCanBeTurnedOffAndOldRecordsStillRead() throws {

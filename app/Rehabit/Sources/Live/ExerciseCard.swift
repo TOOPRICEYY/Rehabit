@@ -403,15 +403,31 @@ struct ExerciseCard: View {
         .listRowSeparator(.hidden, edges: .bottom)
     }
 
+    private func icon(_ kind: Advice.Kind) -> String {
+        switch kind {
+        case .injuredTissue: "bandage"
+        case .painClimb: "waveform.path.ecg"
+        default: "info.circle"
+        }
+    }
+
     @ViewBuilder private var footer: some View {
-        // What the latest working set on each side says, once; older sets'
-        // statements (from numbers since changed) are not repeated.
-        // The core says each jump once per side, naming side and set.
-        let advice = model.advice(for: block)
+        // What each side's load is compared with comes first, whatever its size:
+        // it is there while the weight is still being chosen. All of it is
+        // stated, in one plain colour: the choice is not the app's.
+        let steps = model.loadSteps(for: block)
+        let advice = model.advice(for: block).filter { $0.kind != .intensityJump && $0.kind != .firstTime }
         VStack(alignment: .leading, spacing: 6) {
+            ForEach(steps) { line in
+                if let text = line.text {
+                    Label(text, systemImage: line.isStep ? "arrow.up.right" : "equal")
+                        .foregroundStyle(line.isStep ? Color.primary : Color.secondary)
+                        .accessibilityIdentifier("load-step-\(line.side.rawValue)")
+                }
+            }
             ForEach(advice, id: \.detail) { item in
-                Label(item.detail, systemImage: item.kind == .injuredTissue ? "bandage" : "exclamationmark.triangle")
-                    .foregroundStyle(item.kind == .injuredTissue ? Color.secondary : Color.orange)
+                Label(item.detail, systemImage: icon(item.kind))
+                    .foregroundStyle(item.kind == .painClimb ? Color.primary : Color.secondary)
             }
             ForEach(mode.sides, id: \.self) { side in
                 PreviousSetsNote(exercise: block.exercise, side: side, showSide: mode == .perSide)

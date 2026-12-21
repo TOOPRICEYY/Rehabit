@@ -98,7 +98,7 @@ final class RoundTwoTests: XCTestCase {
         XCTAssertEqual(other.sets(of: other.workouts[0]).map(\.tag), [nil, .drop, nil])
     }
 
-    func testOneStepUpIsNotRemarkedOnAndAJumpNamesItsSideAndSet() throws {
+    func testAJumpNamesItsSideAndSetAndOneStepUpIsNoException() throws {
         let m = try model()
         // Four sessions at 30, 35, 40, 40 lb: the step is 5.
         for (i, load) in [30.0, 35, 40, 40].enumerated() {
@@ -118,7 +118,8 @@ final class RoundTwoTests: XCTestCase {
         fill(m, one[0], load: 45); fill(m, one[1], load: 40)              // 12.5 percent up, one step
         fill(m, two[0], load: 45); fill(m, two[1], load: 55)              // the right: 37.5 percent, three steps
         let jumps = m.advice(for: m.block(curl.name)).filter { $0.kind == .intensityJump }
-        XCTAssertEqual(jumps.map(\.detail), ["Right, set 2: 38 percent above the heaviest in the last 28 days"])
+        XCTAssertEqual(jumps.map(\.detail), ["Left, set 1: 13 percent above the heaviest in the last 28 days",
+                                              "Right, set 2: 38 percent above the heaviest in the last 28 days"])
         // One step that is a large share of a light load is still said.
         fill(m, two[1], load: 40)
         let light = try entry("Lateral Raise (Cable)", m)
@@ -214,14 +215,14 @@ final class RoundTwoTests: XCTestCase {
         clock = GarminClient.localTime("2026-11-05 09:00:00", zone: zone)!     // the rest lapsed unanswered
         let report = m.report(for: quad, days: 7)
         XCTAssertEqual(report.answered, 1); XCTAssertEqual(report.skipped, 1)
-        XCTAssertEqual(report.missed, 3)                                       // next morning, 24 and 48 hours
-        XCTAssertEqual(report.asked, 5)
+        XCTAssertEqual(report.missed, 1)                                       // the next morning
+        XCTAssertEqual(report.asked, 3)
         // 20 lb x 10 on the right and half of 100 x 5; 60 x 10 on the left and the other half.
         XCTAssertEqual(report.weeklyVolume[0], 450, accuracy: 0.001)
         XCTAssertEqual(report.weeklyOtherVolume?[0] ?? 0, 850, accuracy: 0.001)
         XCTAssertEqual(report.unit, .lb)
         let text = m.reportText(for: quad, days: 7)
-        XCTAssertTrue(text.contains("- Questions answered: 1. Skipped: 1. Not answered in time: 3."), text)
+        XCTAssertTrue(text.contains("- Questions answered: 1. Skipped: 1. Not answered in time: 1."), text)
         XCTAssertTrue(text.contains("| Nov 5, 2026 |"), text)
         XCTAssertTrue(text.contains("| 450 | 850 |"), text)
         XCTAssertEqual(PainCheckMoment.baseline.label, "Daily check")

@@ -262,7 +262,7 @@ final class AdvisorStressTests: XCTestCase {
         let history = [lset(d0, "Mystery", pattern: nil, load: 20)]
         let kinds = advisor.advice(for: lset(d0.adding(30), "Mystery", pattern: nil, load: 30), history: history,
                                    injuries: [Injury(label: "x", side: .both, onset: d0, tissues: ["pec_major"])]).map(\.kind)
-        XCTAssertEqual(kinds, [.layoff])     // 20 kg is outside the 28-day window, so no jump either
+        XCTAssertEqual(kinds, [.firstTime])  // 20 kg is outside the 28-day window, so no jump either
     }
 }
 
@@ -278,11 +278,9 @@ final class PainScheduleStressTests: XCTestCase {
 
     func testFallBackDay() {
         let c = checks(end: iso("2025-11-01T19:00:00Z"))               // Sat 15:00 EDT; clocks go back that night
-        XCTAssertEqual(c.map(\.moment), [.afterSession, .evening, .nextMorning, .hours24, .hours48])
-        XCTAssertEqual(c[1].dueAt, iso("2025-11-02T01:00:00Z"))         // 21:00 EDT
-        XCTAssertEqual(c[2].dueAt, iso("2025-11-02T13:00:00Z"))         // 08:00 EST
-        XCTAssertEqual(c[3].dueAt, iso("2025-11-02T19:00:00Z"))         // 24 elapsed hours (14:00 EST)
-        XCTAssertEqual(c[2].dueDay.description, "2025-11-02")
+        XCTAssertEqual(c.map(\.moment), [.afterSession, .nextMorning])
+        XCTAssertEqual(c[1].dueAt, iso("2025-11-02T13:00:00Z"))         // 08:00 EST
+        XCTAssertEqual(c[1].dueDay.description, "2025-11-02")
     }
 
     func testSpringForwardDay() {
@@ -290,31 +288,20 @@ final class PainScheduleStressTests: XCTestCase {
         XCTAssertEqual(c.first { $0.moment == .nextMorning }?.dueAt, iso("2026-03-08T12:00:00Z"))   // 08:00 EDT
     }
 
-    func testEveningCutOffIsTwentyTwoHundred() {
-        XCTAssertTrue(checks(end: iso("2025-11-17T20:59:59Z")).contains { $0.moment == .evening })     // 15:59:59 -> 21:59:59
-        XCTAssertFalse(checks(end: iso("2025-11-17T21:00:00Z")).contains { $0.moment == .evening })    // 16:00 -> 22:00
-    }
-
     /// A session from 23:15 to 00:40 (common for night-shift or late gym-goers).
     /// The "next morning" check lands at 08:00 the day after tomorrow, 31 hours
     /// later and after the 24 h check, so the morning after the session is
-    /// never asked about as a morning; instead an "evening" check is due at
-    /// 06:40 in the morning.
+    /// never asked about as a morning.
     func testAWorkoutThatEndsAfterMidnightAsksTheComingMorning() {
         let start = iso("2025-11-17T04:15:00Z"), end = iso("2025-11-17T05:40:00Z")   // 23:15 -> 00:40 local
         let c = checks(end: end, start: start)
         let morning = try! XCTUnwrap(c.first { $0.moment == .nextMorning })
         XCTAssertEqual(morning.dueAt, iso("2025-11-17T13:00:00Z"),
                        "next-morning check is \(morning.dueAt.timeIntervalSince(end) / 3600) h after the session")
-        if let evening = c.first(where: { $0.moment == .evening }) {
-            XCTAssertGreaterThanOrEqual(localHour(evening.dueAt, detroit), 12,
-                                        "an 'evening' check is due at \(localHour(evening.dueAt, detroit)):40 in the morning")
-        }
     }
 
     func testAnotherZoneUsesItsOwnClock() {
         let c = checks(end: iso("2025-11-17T05:00:00Z"), zone: tokyo)    // 14:00 JST
-        XCTAssertEqual(c.first { $0.moment == .evening }?.dueAt, iso("2025-11-17T11:00:00Z"))
         XCTAssertEqual(c.first { $0.moment == .nextMorning }?.dueAt, iso("2025-11-17T23:00:00Z"))
     }
 
@@ -465,7 +452,7 @@ final class AppModelStressTests: XCTestCase {
         XCTAssertEqual(repeatSet.loadValue, 30)
         XCTAssertEqual(repeatSet.unitTestKg, 30)
         XCTAssertEqual(again.finishWorkout().count, 1)
-        XCTAssertEqual(again.upcomingChecks.filter { $0.workoutID != nil }.count, 4)
+        XCTAssertEqual(again.upcomingChecks.filter { $0.workoutID != nil }.count, 1)
     }
 
     func testAWorkoutAcrossMidnightBelongsToTheDayItStarted() throws {
@@ -547,7 +534,7 @@ final class AppModelStressTests: XCTestCase {
         // Everything else is now long overdue: off the list, still recorded, still nil.
         XCTAssertTrue(model.dueChecks.filter { $0.workoutID != nil }.isEmpty)
         let missing = model.checks.filter { !$0.isAnswered }
-        XCTAssertEqual(missing.count, 4)
+        XCTAssertEqual(missing.count, 1)
         XCTAssertTrue(missing.allSatisfy { $0.pain == nil })
         XCTAssertEqual(model.painHistory(for: injury).map(\.pain), [2])
         model.logBaseline(injury: injury, pain: 0.26)
@@ -561,7 +548,7 @@ final class AppModelStressTests: XCTestCase {
         let model = try makeModel()
         model.save(quad())
         logWorkout(model, "Single-Leg Extension (Machine)")
-        let later = try XCTUnwrap(model.checks.first { $0.moment == .hours48 })
+        let later = try XCTUnwrap(model.checks.first { $0.moment == .nextMorning })
         clock = later.dueAt.addingTimeInterval(12 * 3600)
         XCTAssertTrue(model.dueChecks.contains { $0.id == later.id })
         clock = later.dueAt.addingTimeInterval(12 * 3600 + 1)
