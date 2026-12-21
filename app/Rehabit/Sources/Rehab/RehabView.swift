@@ -4,12 +4,16 @@ import SwiftUI
 /// The Rehab tab's old name, kept so RootView needs no change.
 typealias InjuriesView = RehabView
 
-/// The Rehab tab: the pain questions due now, each active injury as a card,
-/// one Log pain button, and resolved injuries folded away.
+/// The Rehab tab: the pain questions due now, Log pain and Record uninjured
+/// body part, each active injury as a card, body parts with pain and no
+/// injury, and resolved injuries folded away.
 struct RehabView: View {
     @Environment(AppModel.self) private var model
     @State private var adding = false
     @State private var logging = false
+    @State private var pickingBodyPart = false
+    @State private var picked: BodyPartChoice?
+    @State private var loggingBodyPart: BodyPartChoice?
     @State private var showResolved = false
 
     var body: some View {
@@ -18,7 +22,7 @@ struct RehabView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    if model.injuries.isEmpty {
+                    if model.injuries.isEmpty && model.bodyPartPain.isEmpty {
                         ContentUnavailableView {
                             Label("No injuries", systemImage: "bandage")
                         } actions: {
@@ -35,10 +39,18 @@ struct RehabView: View {
                         .tint(Palette.injury)
                         .controlSize(.large)
                     }
+                    Button { pickingBodyPart = true } label: {
+                        Label("Record uninjured body part", systemImage: "figure.stand").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(Palette.injury)
+                    .controlSize(.large)
+                    .accessibilityIdentifier("rehab-record-body-part")
                     ForEach(active) { injury in
                         NavigationLink { InjuryDetailView(injuryID: injury.id) } label: { InjuryCard(injury: injury) }
                             .buttonStyle(.plain)
                     }
+                    BodyPartsCard()
                     if !resolved.isEmpty {
                         DashboardCard {
                             DisclosureGroup("Resolved (\(resolved.count))", isExpanded: $showResolved) {
@@ -94,6 +106,14 @@ struct RehabView: View {
             }
             .sheet(isPresented: $adding) { InjuryEditorView(injury: nil) }
             .sheet(isPresented: $logging) { LogPainSheet() }
+            // The picker first, then the pain sheet for what was picked, once the picker has gone.
+            .sheet(isPresented: $pickingBodyPart, onDismiss: {
+                loggingBodyPart = picked
+                picked = nil
+            }) {
+                BodyPartPicker { picked = $0 }
+            }
+            .sheet(item: $loggingBodyPart) { LogPainSheet(bodyPart: $0) }
         }
     }
 }

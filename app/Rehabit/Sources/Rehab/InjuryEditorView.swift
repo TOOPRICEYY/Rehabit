@@ -6,6 +6,9 @@ struct InjuryEditorView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let injury: Injury?
+    /// For a new injury made from a body part's readings: its tissue and side.
+    var presetTissues: [String] = []
+    var presetSide: Side? = nil
     @State private var label = ""
     /// Nil until the name says which side or the person picks one: never assumed.
     @State private var side: Side?
@@ -183,7 +186,11 @@ struct InjuryEditorView: View {
     }
 
     private func load() {
-        guard let injury else { return }
+        guard let injury else {
+            if tissues.isEmpty { tissues = Set(presetTissues) }
+            if side == nil, let presetSide { side = presetSide; sideChosen = true }
+            return
+        }
         label = injury.label; side = injury.side; sideChosen = true; onset = injury.onset.start()
         precision = injury.onsetPrecision; tissues = Set(injury.tissues)
         mechanism = injury.mechanism; notes = injury.notes; resolved = !injury.isActive

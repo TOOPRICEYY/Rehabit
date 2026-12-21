@@ -214,28 +214,32 @@ struct CheckInsList: View {
 
 /// Pain felt now, outside any schedule, for one injury or several. A reading
 /// is the injury's level now (a baseline the next session settles back to)
-/// unless it is marked as a flare-up.
+/// unless it is marked as a flare-up. "Record uninjured body part" adds any
+/// tissue and side with no injury logged; those readings are kept apart from
+/// every injury.
 struct LogPainSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     /// Opened from one injury's page: that injury comes first.
     var injuryID: String?
+    /// Opened for a body part with no injury: it is listed from the start.
+    var bodyPart: BodyPartChoice?
     @State private var pain: [String: Double] = [:]
     @State private var type: [String: PainType] = [:]
+    @State private var parts: [BodyPartChoice] = []
+    @State private var picking = false
     @State private var flare = false
     @State private var context = ""
     @State private var notes = ""
     @State private var showAll = false
+    @State private var started = false
 
     var body: some View {
         let active = model.injuries.filter(\.isActive)
-            .filter { injuryID == nil || showAll || $0.id == injuryID }
+            .filter { (injuryID == nil && bodyPart == nil) || showAll || $0.id == injuryID }
             .sorted { ($0.id == injuryID ? 0 : 1) < ($1.id == injuryID ? 0 : 1) }
         NavigationStack {
             List {
-                if active.isEmpty {
-                    ContentUnavailableView("No active injuries", systemImage: "bandage")
-                }
                 ForEach(active) { injury in
                     Section {
                         ChipGrid.pain(Binding(get: { pain[injury.id] }, set: { pain[injury.id] = $0 }))
@@ -249,10 +253,46 @@ struct LogPainSheet: View {
                         Text(injury.label).font(.headline).foregroundStyle(Color(uiColor: .label)).textCase(nil)
                     }
                 }
-                if injuryID != nil && !showAll && model.injuries.filter(\.isActive).count > 1 {
-                    Button("Also log other injuries") { showAll = true }
+                if !showAll && model.injuries.filter(\.isActive).count > active.count {
+                    Button("Also log injuries") { showAll = true }
                 }
-                if !active.isEmpty {
+                ForEach(parts) { part in
+                    Section {
+                        ChipGrid.pain(Binding(get: { pain[part.id] }, set: { pain[part.id] = $0 }))
+                        if pain[part.id] != nil {
+                            DisclosureGroup("How it feels") {
+                                ChipGrid.painType(Binding(get: { type[part.id] }, set: { type[part.id] = $0 }))
+                            }
+                            .font(.subheadline)
+                        }
+                    } header: {
+                        HStack {
+                            Text(part.title(model.library)).font(.headline).foregroundStyle(Color(uiColor: .label))
+                                .textCase(nil)
+                            Spacer()
+                            Button {
+                                parts.removeAll { $0 == part }
+                                pain[part.id] = nil; type[part.id] = nil
+                            } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                            .accessibilityLabel("Remove \(part.title(model.library))")
+                        }
+                    } footer: {
+                        if let covering = model.activeInjuries(covering: part.tissue, side: part.side).first {
+                            Text("\(covering.label) already covers this. A reading here is kept apart from it.")
+                        }
+                    }
+                }
+                Section {
+                    Button { picking = true } label: {
+                        Label("Record uninjured body part", systemImage: "plus.circle")
+                    }
+                    .accessibilityIdentifier("record-uninjured-body-part")
+                } footer: {
+                    if active.isEmpty && parts.isEmpty {
+                        Text("Pain in any tissue, with no injury logged for it.")
+                    }
+                }
+                if !active.isEmpty || !parts.isEmpty {
                     Section {
                         Toggle(isOn: $flare) { Label("Flare-up", systemImage: "bolt.fill") }
                         TextField("What was going on? (stairs, woke up with it)", text: $context)
@@ -270,6 +310,16 @@ struct LogPainSheet: View {
                         .disabled(pain.isEmpty)
                 }
             }
+            .sheet(isPresented: $picking) {
+                BodyPartPicker { choice in
+                    if !parts.contains(choice) { parts.append(choice) }
+                }
+            }
+            .onAppear {
+                guard !started else { return }
+                started = true
+                if let bodyPart { parts = [bodyPart] }
+            }
         }
     }
 
@@ -286,6 +336,11 @@ struct LogPainSheet: View {
                 model.logBaseline(injury: reading.injury, pain: reading.pain, type: reading.type,
                                   notes: said.joined(separator: "\n"))
             }
+        }
+        for part in parts {
+            guard let value = pain[part.id] else { continue }
+            model.logBodyPartPain(tissue: part.tissue, side: part.side, pain: value, type: type[part.id], flare: flare,
+                                  context: context, notes: notes)
         }
         dismiss()
     }

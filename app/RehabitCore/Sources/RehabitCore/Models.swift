@@ -457,8 +457,15 @@ public struct PainCheck: Record, Equatable {
     public var skippedAt: Date?
     /// What was going on, for a flare-up: "sleep", "stairs", anything.
     public var context: String?
+    /// For a reading about a body part with no injury logged: the tissue and
+    /// side it is about. `injuryID` then holds `bodyPartKey(tissue:side:)`,
+    /// which names no injury, so no injury's schedule, plan or report counts it.
+    public var tissue: String?
+    public var side: Side?
     public var updatedAt: Date
-    public var parentID: String? { injuryID }
+    /// A body-part reading has no injury above it to be deleted with.
+    public var parentID: String? { tissue == nil ? injuryID : nil }
+    public var isBodyPart: Bool { tissue != nil }
     public var day: Day? { dueDay }
     public var isAnswered: Bool { answeredAt != nil }
     /// Still waiting for an answer.
