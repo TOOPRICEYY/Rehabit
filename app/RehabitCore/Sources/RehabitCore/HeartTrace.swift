@@ -48,6 +48,22 @@ public struct HeartTrace: Record, Equatable {
         return ((inside.reduce(0) { $0 + Double($1) } / Double(inside.count)).rounded(), Double(peak), inside.count)
     }
 
+    /// The part between two times: a recording may run through more than one logged workout.
+    func part(from: Date, to: Date) -> HeartTrace {
+        let first = max(0, min(bpm.count, Int(from.timeIntervalSince(start).rounded(.down))))
+        let last = max(first, min(bpm.count, Int(to.timeIntervalSince(start).rounded(.up))))
+        var out = self
+        out.start = start.addingTimeInterval(Double(first))
+        out.bpm = Data(Array(bpm)[first..<last])
+        out.sets = sets.compactMap { set in
+            guard start.addingTimeInterval(set.start) >= from, start.addingTimeInterval(set.end) <= to else { return nil }
+            var set = set
+            set.start -= Double(first)
+            return set
+        }
+        return out
+    }
+
     public struct Point: Equatable, Sendable, Identifiable {
         public let time: Date
         public let bpm: Double

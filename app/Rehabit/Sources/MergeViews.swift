@@ -22,11 +22,14 @@ struct MergeOfferSection: View {
         let watchSets = model.sets(of: offer.watch)
         Section {
             session("Logged in Rehabit", offer.logged, sets: model.sets(of: offer.logged).count)
+            ForEach(offer.also) { session("Also logged in this time", $0, sets: model.sets(of: $0).count) }
             session("Recorded by \(source)", offer.watch, sets: watchSets.count)
         } header: {
             Text(Day(offer.logged.start).readable)
         } footer: {
-            Text("Your sets, weights and pain stay as logged. The heart rate from \(source) is added, and the two count as one workout. You can separate them again.")
+            Text(offer.also.isEmpty
+                 ? "Your sets, weights and pain stay as logged. The heart rate from \(source) is added, and the two count as one workout. You can separate them again."
+                 : "Your sets, weights and pain stay as logged, and your workouts stay separate. Each gets the heart rate from its own time, and the \(source) recording is no longer counted by itself. You can separate it again.")
         }
         if !offer.items.isEmpty {
             Section("What \(source) recorded") {
@@ -39,11 +42,11 @@ struct MergeOfferSection: View {
             Button {
                 merge()
             } label: {
-                Label("Merge into one workout", systemImage: "arrow.triangle.merge").fontWeight(.semibold)
+                Label(offer.also.isEmpty ? "Merge into one workout" : "Merge the recording", systemImage: "arrow.triangle.merge").fontWeight(.semibold)
             }
             .accessibilityIdentifier("merge-confirm")
             if !chosenByHand {
-                Button("Keep as two workouts") { model.keepApart(offer) }
+                Button(offer.also.isEmpty ? "Keep as two workouts" : "Keep the recording separate") { model.keepApart(offer) }
                     .accessibilityIdentifier("merge-keep-apart")
             }
         }
@@ -76,7 +79,7 @@ struct MergeOfferSection: View {
             Text(sets.map { Format.summary($0) }.filter { !$0.isEmpty }.joined(separator: ", "))
                 .font(.footnote).foregroundStyle(.secondary)
             if let logged = value.loggedExercise {
-                Text("You logged \(logged == value.exercise ? "it" : logged)\(sides(value.loggedSides))")
+                Text("You logged \(logged == value.exercise ? "it" : logged)\(sides(value.loggedSides))\(value.loggedIn.map { " in \($0)" } ?? "")")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Picker("In the merged workout", selection: item.choice) {

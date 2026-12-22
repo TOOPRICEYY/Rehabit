@@ -60,8 +60,9 @@ out). The other files extend it one subject at a time.
   A strength session a watch and the phone both recorded can be merged: the logged sets
   stay as entered, the watch's session is folded in (hidden, counted once), and its heart
   rate is kept for every second and read for each set. What becomes of each exercise the
-  watch recorded is shown first, and the two can be separated again. It is asked about
-  each time, unless the person turns on merging for sessions where the watch adds no
+  watch recorded is shown first, and the two can be separated again. Where two
+  workouts were logged during one recording, both stay, each takes the heart rate of its
+  own time, and an exercise either holds is not added again. It is asked about each time, unless the person turns on merging for sessions where the watch adds no
   exercise or side. A set's heart rate comes from the set the watch timed nearest its
   done mark, or from the 45 seconds before the mark when there is none; sets ticked off
   together get none. Two records of one activity with no sets (a game the watch recorded and

@@ -456,7 +456,7 @@ public final class AppModel {
             || allSets.contains { $0.workoutID == workout.id && !$0.isBlank && $0.planned != true }
         if workout.id == active?.id { holdRun = nil; lastMarkedDone = nil; restAdjust = nil; restSkippedFor = nil }
         attempt {
-            for part in merged(into: workout) { try store.deleteWorkout(id: part.id, at: now(), keeping: true) }
+            for part in mergedSessions where part.mergedInto == workout.id { try store.deleteWorkout(id: part.id, at: now(), keeping: true) }
             try store.deleteWorkout(id: workout.id, at: now(), keeping: worthKeeping)
             for check in checks where check.workoutID == workout.id && !check.isAnswered {
                 try store.delete(PainCheck.self, id: check.id, at: now())

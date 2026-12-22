@@ -43,3 +43,21 @@ def test_a_trace_that_cannot_be_read_is_left_out(con, profile, tmp_path):
         raw["heartTraces"] = [{"workoutID": "garmin:a", "start": "2025-03-05T22:00:05.000Z", "bpm": "not base64!"}, {"bpm": 3}]
     app_export.import_export(con, _raw(tmp_path, spoil), profile)
     assert db.rows(con, "SELECT avg_hr FROM session") == [{"avg_hr": None}]
+
+
+def test_a_recording_through_two_workouts_gives_each_its_own_part(con, profile, tmp_path):
+    def two(raw):
+        first, watch = raw["workouts"]
+        second = dict(first, id="w2", title="Arms")
+        first.update(start="2025-03-05T22:00:00.000Z", end="2025-03-05T22:10:00.000Z")
+        second.update(start="2025-03-05T22:20:00.000Z", end="2025-03-05T22:30:00.000Z")
+        watch["mergedAlso"] = ["w2", "gone"]
+        raw["workouts"].append(second)
+        raw["heartTraces"][0].update(start="2025-03-05T22:00:00.000Z",
+                                     bpm=base64.b64encode(bytes([100] * 900 + [140] * 900)).decode())
+    app_export.import_export(con, _raw(tmp_path, two), profile)
+    assert db.rows(con, "SELECT id, avg_hr, merged_from FROM session ORDER BY id") == [
+        {"id": "app:w1", "avg_hr": 100, "merged_from": "garmin:a"}, {"id": "app:w2", "avg_hr": 140, "merged_from": None}]
+    assert db.rows(con, "SELECT session_id, started, COUNT(*) n FROM heart_rate GROUP BY 1, 2 ORDER BY 1") == [
+        {"session_id": "app:w1", "started": "2025-03-05 22:00:00", "n": 660},
+        {"session_id": "app:w2", "started": "2025-03-05 22:19:00", "n": 660}]

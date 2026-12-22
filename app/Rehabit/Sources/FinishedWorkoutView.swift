@@ -198,12 +198,12 @@ struct WorkoutDetailView: View {
         } message: {
             Text("\(savedRoutine ?? "") is in Routines on the Workouts tab.")
         }
-        .alert("Separate the two sessions?", isPresented: Binding(get: { separating != nil }, set: { if !$0 { separating = nil } }),
+        .alert("Separate the recording?", isPresented: Binding(get: { separating != nil }, set: { if !$0 { separating = nil } }),
                presenting: separating) { watch in
             Button("Separate", role: .destructive) { model.separate(watch) }
             Button("Cancel", role: .cancel) {}
         } message: { watch in
-            Text("\(watch.title) becomes a workout of its own again. The sets and heart rate it added leave this one, and both are counted.")
+            Text("\(watch.title) becomes a workout of its own again and is counted. The sets and heart rate it added leave the workouts you logged.")
         }
         .sheet(isPresented: $merging) { MergeSheet(workout: workout) }
         .sheet(isPresented: $editingInfo) { WorkoutInfoEditor(workout: workout) }

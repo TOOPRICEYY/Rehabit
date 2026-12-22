@@ -172,6 +172,11 @@ public struct Workout: Record, Equatable {
     /// For a session from a watch: the logged workout it was merged into, by id.
     /// While that workout is here this one is not shown or counted by itself.
     public var mergedInto: String?
+    /// Other workouts logged during the same recording, by id: they take their
+    /// heart rate from it, and what they hold was not added to `mergedInto`.
+    public var mergedAlso: [String]?
+    /// The exercises of this recording added to `mergedInto`, by name, and the side they went to.
+    public var mergedAdded: [String: Side]?
     public var updatedAt: Date
     public var parentID: String? { nil }
     public var day: Day? { startDay }

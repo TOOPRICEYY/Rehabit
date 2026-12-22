@@ -321,8 +321,9 @@ extension AppModel {
     /// exercise carries over to its new sets. False when the session is not
     /// here, was deleted, or has any set that was recorded or entered as it was.
     func replaceEstimated(workoutID: String, with fresh: [WorkoutSet]) throws -> Bool {
-        guard workouts.contains(where: { $0.id == workoutID }) else { return false }
-        let old = allSets.filter { $0.workoutID == workoutID }
+        guard (workouts + mergedSessions).contains(where: { $0.id == workoutID }) else { return false }
+        // From the store: the sets of a merged session are not among those shown.
+        let old = try store.all(WorkoutSet.self, parent: workoutID)
         guard !old.isEmpty, old.allSatisfy({ $0.estimated == true || $0.notes.hasPrefix("From Garmin totals") }) else { return false }
         // The side of each exercise, where the person set one for all of its sets.
         var sides: [String: Side] = [:]
@@ -365,7 +366,7 @@ extension AppModel {
     /// Stores workouts read from another app. Reading the same file again adds nothing.
     @discardableResult
     public func importWorkouts(_ imported: [ImportedWorkout], source: String, inferSide: Bool = true) -> ImportSummary {
-        var summary = ImportSummary(), unmapped = Set<String>(), refill = Set<String>()
+        var summary = ImportSummary(), unmapped = Set<String>(), refill = Set<String>(), readded = Set<String>()
         attempt {
             for item in imported {
                 let id = AppModel.importID(source: source, sourceID: item.sourceID)
@@ -414,6 +415,7 @@ extension AppModel {
                     // Read again now that the watch's own sets are known: they replace the made-up ones.
                     summary.workoutsUpdated += 1
                     summary.setsAdded += sets.count
+                    readded.insert(id)
                 } else if item.setsChecked, var known = workouts.first(where: { $0.id == id }), known.garminSetsChecked != true {
                     // Read to the end without names: not read again.
                     known.garminSetsChecked = true
@@ -431,11 +433,12 @@ extension AppModel {
                 let id = AppModel.importID(source: source, sourceID: item.sourceID)
                 guard !hasTrace(id), let workout = try store.find(Workout.self, id: id) else { continue }
                 try store.save(HeartTrace(workout: workout, reading: reading, updatedAt: now()))
-                if let target = workout.mergedInto { refill.insert(target) }
+                if let target = workout.mergedInto { refill.formUnion([target] + (workout.mergedAlso ?? [])) }
             }
         }
         summary.unmapped = unmapped.sorted()
         reload()
+        for id in readded { readdSets(of: id) }
         for id in refill { fillHeartRates(of: id) }
         return summary
     }

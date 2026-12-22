@@ -114,6 +114,74 @@ final class MergeTests: XCTestCase {
         XCTAssertNil(m.lastError)
     }
 
+    /// Two workouts logged while the watch recorded one session, as on a day of pec work and then rehab.
+    func testTwoLoggedWorkoutsInOneRecordingShareItAndNothingIsAddedTwice() async throws {
+        let m = try model()
+        let press = try log(m, marks: [300, 500])                       // 0 to 30 minutes
+        clock = at(2100)
+        m.startWorkout(title: "Legs")
+        for mark in [2300.0, 2500] {
+            var set = try XCTUnwrap(m.addSet(try XCTUnwrap(m.library.catalogue.first { $0.name == "Leg Press (Machine)" }), side: .both))
+            set.loadValue = 118; set.loadUnit = .lb; set.reps = 7
+            m.update(set)
+            clock = at(mark)
+            m.setDone(true, set)
+        }
+        clock = at(2700)
+        m.finishWorkout()
+        let legs = try XCTUnwrap(m.workouts.first { $0.title == "Legs" })
+        var item = ImportedWorkout(sourceID: "1", title: "Strength", start: at(-60), end: at(2760), sets: [
+            self.press(30), ImportedSet(exercise: "Leg Press (Machine)", reps: 7, loadValue: 118),
+            ImportedSet(exercise: "Lat Pulldown", reps: 10, loadValue: 100, estimated: true)])
+        // The watch's set button was pressed twice only, early on.
+        var bpm = [UInt8](repeating: 100, count: 2820)
+        for s in 1900..<2820 { bpm[s] = 140 }
+        item.heart = nil
+        m.importWorkouts([item], source: GarminSource.sourceName, inferSide: false)
+        XCTAssertEqual(m.mergeOffers.count, 1)
+        let offer = try XCTUnwrap(m.mergeOffers.first)
+        XCTAssertEqual(offer.logged.id, press.id, "the longer one"); XCTAssertEqual(offer.also.map(\.id), [legs.id])
+        XCTAssertEqual(offer.items.map(\.choice), [.logged, .logged, .add(.both)], "the leg press is in the other workout")
+        XCTAssertEqual(offer.items.map(\.loggedIn), [nil, "Legs", nil])
+        m.merge(offer)
+        XCTAssertEqual(m.workouts.count, 2); XCTAssertTrue(m.mergeOffers.isEmpty && m.sessionOverlaps.isEmpty)
+        XCTAssertEqual(m.sets(of: press).count, 3); XCTAssertEqual(m.sets(of: legs).count, 2)
+
+        // The file is read after the merge: heart rate for both, each from its own time.
+        item.heart = HeartReading(start: at(-60), bpm: Data(bpm), sets: [.init(start: 320, seconds: 30, reps: 7, rest: 90), .init(start: 520, seconds: 30, reps: 7, rest: 90)])
+        m.importWorkouts([item], source: GarminSource.sourceName, inferSide: false)
+        XCTAssertEqual(m.sets(of: legs).map(\.averageHeartRate), [140, 140]); XCTAssertEqual(m.sets(of: legs).map(\.durationSeconds), [nil, nil])
+        XCTAssertEqual(m.sets(of: press).prefix(2).map(\.averageHeartRate), [100, 100]); XCTAssertEqual(m.sets(of: press).prefix(2).map(\.durationSeconds), [30, 30])
+        let part = try XCTUnwrap(m.heartTraces(for: legs).first)
+        XCTAssertEqual(part.start, at(2040)); XCTAssertEqual(part.bpm.count, 720); XCTAssertTrue(part.sets.isEmpty)
+
+        // Taken apart from the second workout, all of it goes.
+        m.separate(try XCTUnwrap(m.merged(into: legs).first))
+        XCTAssertEqual(m.workouts.count, 3); XCTAssertEqual(m.sets(of: press).count, 2)
+        XCTAssertEqual((m.sets(of: press) + m.sets(of: legs)).compactMap(\.averageHeartRate), [])
+        XCTAssertTrue(m.mergeOffers.isEmpty)
+        XCTAssertNil(m.lastError)
+    }
+
+    func testSetsAddedFromTotalsAreTakenAgainOnceTheFileIsRead() async throws {
+        let m = try model()
+        let logged = try log(m, marks: [300])
+        func row(_ load: Double, _ reps: Double, estimated: Bool) -> ImportedSet {
+            ImportedSet(exercise: "Lat Pulldown", reps: reps, loadValue: load, estimated: estimated)
+        }
+        watch(m, [row(105, 9, estimated: true), row(105, 9, estimated: true)], heart: nil)
+        var offer = try XCTUnwrap(m.mergeOffers.first)
+        offer.items[0].choice = .add(.left)
+        m.merge(offer)
+        XCTAssertEqual(m.sets(of: logged).map(\.loadValue), [30, 105, 105])
+        watch(m, [row(100, 10, estimated: false), row(110, 8, estimated: false)], heart: heart([]))
+        XCTAssertEqual(m.sets(of: logged).map(\.loadValue), [30, 100, 110]); XCTAssertEqual(m.sets(of: logged).map(\.side), [.right, .left, .left])
+        XCTAssertEqual(m.workouts.count, 1)
+        m.separate(try XCTUnwrap(m.merged(into: logged).first))
+        XCTAssertEqual(m.sets(of: logged).count, 1)
+        XCTAssertNil(m.lastError)
+    }
+
     func testAMergedWorkoutIsDeletedAndRestoredAsOne() async throws {
         let m = try model()
         let logged = try log(m, marks: [300, 500])

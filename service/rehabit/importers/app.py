@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import base64
 import binascii
+import datetime as dt
 import json
+import math
 import sqlite3
 from pathlib import Path
 
@@ -30,13 +32,15 @@ def _local(text: str | None) -> str | None:
     return text[:16].replace("T", " ") if text else None
 
 
+def _instant(text: str) -> dt.datetime:
+    return dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
+
+
 def _minutes(start: str | None, end: str | None) -> float | None:
-    from datetime import datetime
     if not start or not end:
         return None
     try:
-        a = datetime.fromisoformat(start.replace("Z", "+00:00"))
-        b = datetime.fromisoformat(end.replace("Z", "+00:00"))
+        a, b = _instant(start), _instant(end)
     except ValueError:
         return None
     return max(0.0, (b - a).total_seconds() / 60)
@@ -137,9 +141,12 @@ def _held_elsewhere(con: sqlite3.Connection, workouts: list[dict]) -> set[str]:
     return held
 
 
-def _heart_rates(raw: dict, merged: dict[str, str]) -> dict[str, list[tuple[str, bytes]]]:
+def _heart_rates(raw: dict, merged: dict[str, str], here: set[str]) -> dict[str, list[tuple[str, bytes]]]:
     """Each session's heart rate, one byte a second with 0 for none, under the
-    workout it was merged into if it was. One that cannot be read is left out."""
+    workout it was merged into if it was. Of a recording that ran through more
+    than one logged workout, each gets the part from a minute before it to a
+    minute after. One that cannot be read is left out."""
+    workouts = {w["id"]: w for w in raw.get("workouts", [])}
     out: dict[str, list[tuple[str, bytes]]] = {}
     for trace in raw.get("heartTraces", []):
         started, text, owner = trace.get("start"), trace.get("bpm"), trace.get("workoutID")
@@ -149,7 +156,20 @@ def _heart_rates(raw: dict, merged: dict[str, str]) -> dict[str, list[tuple[str,
             values = base64.b64decode(text, validate=True)
         except (binascii.Error, ValueError):
             continue
-        if values:
+        also = [i for i in workouts.get(owner, {}).get("mergedAlso") or [] if i in here and i in workouts]
+        if values and owner in merged and also:
+            try:
+                begun = _instant(started)
+            except ValueError:
+                continue
+            for i in [merged[owner], *also]:
+                w = workouts[i]
+                first = max(0, math.floor((_instant(w["start"]) - begun).total_seconds()) - 60)
+                last = math.ceil((_instant(w.get("end") or w["start"]) - begun).total_seconds()) + 60
+                if values[first:max(first, last)]:
+                    at = (begun + dt.timedelta(seconds=first)).strftime("%Y-%m-%d %H:%M:%S")
+                    out.setdefault(i, []).append((at, values[first:last]))
+        elif values:
             out.setdefault(merged.get(owner, owner), []).append((started[:19].replace("T", " "), values))
     return out
 
@@ -195,7 +215,7 @@ def import_export(con: sqlite3.Connection, path: str | Path, profile: Profile) -
     for part, whole in merged.items():
         parts.setdefault(whole, []).append(part)
     counts["merged_sessions"] = len(merged)
-    heart = _heart_rates(raw, merged)
+    heart = _heart_rates(raw, merged, here)
     for w in raw.get("workouts", []):
         if w["id"] in merged:
             continue
