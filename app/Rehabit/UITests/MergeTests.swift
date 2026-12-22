@@ -40,7 +40,7 @@ final class MergeTests: XCTestCase {
         app.buttons["Done"].firstMatch.tap()
         XCTAssertFalse(card.exists, "nothing left to ask on Today")
 
-        app.openTab("Workouts")
+        app.openTab("Train")
         let row = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Leg day'")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         app.scrollClear(row)

@@ -161,8 +161,8 @@ enum DemoData {
             var watched = ImportedWorkout(sourceID: "demo-watch", title: "Strength", start: watchStart,
                                           end: watchStart.addingTimeInterval(1600), sets: timed.enumerated().map { index, t in
                 ImportedSet(exercise: index < 3 ? "Single-Leg Extension (Machine)" : "Goblet Squat (Dumbbell)", reps: 10,
-                            loadValue: index < 3 ? 25 : 35, durationSeconds: t.seconds, averageHeartRate: 120,
-                            peakHeartRate: 138, restAfterSeconds: t.rest)
+                            loadValue: index < 3 ? 25 : 35, durationSeconds: t.seconds, averageHeartRate: 112 + 4 * Double(index),
+                            peakHeartRate: 128 + 5 * Double(index), restAfterSeconds: t.rest)
             })
             watched.heart = HeartReading(start: watchStart, bpm: Data(beats), sets: timed)
             model.importWorkouts([watched], source: GarminSource.sourceName, inferSide: false)
