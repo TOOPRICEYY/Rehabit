@@ -145,6 +145,13 @@ enum DemoData {
                 if let now = model.activeSets.first(where: { $0.id == set.id }) { model.setDone(true, now) }
             }
             for _ in 0..<3 { done(model.addExercise(legExt, mode: .leftOnly)[0], 15) }
+            if args.contains("-demo-overlap-two") {
+                // With -demo-overlap-two as well: the squats logged as a second workout
+                // during the same recording.
+                model.finishWorkout(removingUnfinished: true)
+                clock.offset += 60
+                model.startWorkout(title: "Squats")
+            }
             for _ in 0..<2 { done(model.addExercise(squat, mode: .together)[0], 35) }
             clock.offset += 600
             model.finishWorkout(removingUnfinished: true)

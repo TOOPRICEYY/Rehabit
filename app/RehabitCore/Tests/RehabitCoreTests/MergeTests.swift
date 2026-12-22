@@ -142,7 +142,7 @@ final class MergeTests: XCTestCase {
         let offer = try XCTUnwrap(m.mergeOffers.first)
         XCTAssertEqual(offer.logged.id, press.id, "the longer one"); XCTAssertEqual(offer.also.map(\.id), [legs.id])
         XCTAssertEqual(offer.items.map(\.choice), [.logged, .logged, .add(.both)], "the leg press is in the other workout")
-        XCTAssertEqual(offer.items.map(\.loggedIn), [nil, "Legs", nil])
+        XCTAssertEqual(offer.items.map(\.loggedIn), ["Push", "Legs", nil], "with two workouts, each line says which")
         m.merge(offer)
         XCTAssertEqual(m.workouts.count, 2); XCTAssertTrue(m.mergeOffers.isEmpty && m.sessionOverlaps.isEmpty)
         XCTAssertEqual(m.sets(of: press).count, 3); XCTAssertEqual(m.sets(of: legs).count, 2)

@@ -112,7 +112,9 @@ extension AppModel {
             } else {
                 choice = .logged
             }
-            let elsewhere = same.contains { $0.workoutID == logged.id } ? nil : also.first { $0.id == same.first?.workoutID }
+            // With more than one workout in the recording, always say which one has it.
+            let home = same.contains { $0.workoutID == logged.id } ? logged : also.first { $0.id == same.first?.workoutID }
+            let elsewhere = also.isEmpty && home?.id == logged.id ? nil : home
             return MergeItem(exercise: block.exercise, setIDs: block.sets.map(\.id), loggedExercise: same.first?.exercise,
                              loggedSides: Side.allCases.filter { side in same.contains { $0.side == side } },
                              loggedIn: elsewhere?.title, choice: choice)

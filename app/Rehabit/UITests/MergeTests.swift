@@ -70,4 +70,24 @@ final class MergeTests: XCTestCase {
         merge.tap()
         XCTAssertTrue(app.descendants(matching: .any)["merged-with"].firstMatch.waitForExistence(timeout: 5))
     }
+
+    /// Two workouts logged during one recording: the review names both.
+    func testTwoLoggedInOneRecording() {
+        for dark in [false, true] {
+            let app = XCUIApplication()
+            app.launchArguments = ["-demo-workout", "-demo-overlap", "-demo-overlap-two"] + (dark ? ["-demo-dark"] : [])
+            app.launch()
+            let card = app.buttons["overlap-card"].firstMatch
+            XCTAssertTrue(card.waitForExistence(timeout: 10))
+            app.scrollClear(card)
+            card.tap()
+            XCTAssertTrue(app.navigationBars["Same visit"].waitForExistence(timeout: 5))
+            sleep(1)
+            shot((dark ? "dark-" : "light-") + "6-two-review")
+            app.swipeUp()
+            sleep(1)
+            shot((dark ? "dark-" : "light-") + "7-two-review-lower")
+            app.terminate()
+        }
+    }
 }
