@@ -62,7 +62,7 @@ final class InjuryRoundTwoTests: XCTestCase {
         app.buttons["Upper trapezius"].tap()
         XCTAssertTrue(app.buttons["Upper trapezius"].isSelected)
         shot("02b-tissue-chooser")
-        app.navigationBars.buttons["New injury"].tap()
+        backFromTissues(app, to: "New injury")
         let removeTrap = app.buttons["Remove Upper trapezius"]
         XCTAssertTrue(removeTrap.waitForExistence(timeout: 3))
         removeTrap.tap()
@@ -110,7 +110,7 @@ final class InjuryRoundTwoTests: XCTestCase {
         editSearch.tap()
         editSearch.typeText("trap")
         app.buttons["Upper trapezius"].tap()
-        app.navigationBars.buttons["Edit injury"].tap()
+        backFromTissues(app, to: "Edit injury")
         XCTAssertTrue(app.buttons["Remove Upper trapezius"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.buttons["Left"].firstMatch.isSelected)
         shot("07-edit-existing")
@@ -171,5 +171,13 @@ final class InjuryRoundTwoTests: XCTestCase {
         XCTAssertTrue(line.exists)
         sleep(1)
         shot("21-body-no-history-versus-usual")
+    }
+
+    /// While the tissue search is active the bar's back button is hidden: close the search, then go back.
+    private func backFromTissues(_ app: XCUIApplication, to title: String) {
+        let close = app.buttons["Close"]
+        if close.exists { close.tap() }
+        let back = app.navigationBars.buttons[title]
+        if back.waitForExistence(timeout: 3) { back.tap() } else { app.navigationBars.buttons["BackButton"].firstMatch.tap() }
     }
 }
