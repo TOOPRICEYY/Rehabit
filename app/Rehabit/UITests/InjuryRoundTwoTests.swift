@@ -103,6 +103,16 @@ final class InjuryRoundTwoTests: XCTestCase {
         XCTAssertTrue(app.buttons["Left"].firstMatch.waitForExistence(timeout: 3))
         XCTAssertTrue(app.buttons["Left"].firstMatch.isSelected)
         XCTAssertTrue(app.navigationBars.buttons["Save"].isEnabled)
+        // A tissue picked on the tissue page is still there after coming back.
+        app.buttons["choose-tissues"].tap()
+        let editSearch = app.searchFields["Search tissues"]
+        XCTAssertTrue(editSearch.waitForExistence(timeout: 3))
+        editSearch.tap()
+        editSearch.typeText("trap")
+        app.buttons["Upper trapezius"].tap()
+        app.navigationBars.buttons["Edit injury"].tap()
+        XCTAssertTrue(app.buttons["Remove Upper trapezius"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Left"].firstMatch.isSelected)
         shot("07-edit-existing")
         app.navigationBars.buttons["Cancel"].tap()
     }

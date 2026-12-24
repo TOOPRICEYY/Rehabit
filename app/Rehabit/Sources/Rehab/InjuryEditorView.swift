@@ -23,6 +23,9 @@ struct InjuryEditorView: View {
     @State private var resolved = false
     @State private var sideChosen = false
     @State private var confirmingDelete = false
+    /// The draft is filled once: coming back from the tissue page appears the form
+    /// again, and filling it then would undo the edits made so far.
+    @State private var loaded = false
 
     var body: some View {
         let suggestion = model.library.suggestInjury(named: label)
@@ -198,6 +201,8 @@ struct InjuryEditorView: View {
     }
 
     private func load() {
+        guard !loaded else { return }
+        loaded = true
         guard let injury else {
             if tissues.isEmpty { tissues = Set(presetTissues) }
             if side == nil, let presetSide { side = presetSide; sideChosen = true }
