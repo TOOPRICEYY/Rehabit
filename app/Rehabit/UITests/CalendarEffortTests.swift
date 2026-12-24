@@ -182,6 +182,9 @@ final class CalendarEffortTests: XCTestCase {
 
     func testCalendarLargeTextDark() {
         let app = launch(dark: true, extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
+        // At accessibility sizes the List/Month switch sits in the list, not the bar.
+        XCTAssertTrue(app.segmentedControls["train-mode"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.navigationBars.segmentedControls["train-mode"].exists)
         openMonth(app)
         shot("14-calendar-large-dark")
     }

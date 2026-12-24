@@ -52,6 +52,21 @@ final class InjuryRoundTwoTests: XCTestCase {
         shot("02-right-rotator-cuff")
         chip.tap()
         XCTAssertFalse(chip.exists)
+        // The chosen tissue shows in the form; the full list is a page with a search.
+        XCTAssertTrue(app.buttons["Remove Rotator cuff"].exists)
+        app.buttons["choose-tissues"].tap()
+        let search = app.searchFields["Search tissues"]
+        XCTAssertTrue(search.waitForExistence(timeout: 3))
+        search.tap()
+        search.typeText("trap")
+        app.buttons["Upper trapezius"].tap()
+        XCTAssertTrue(app.buttons["Upper trapezius"].isSelected)
+        shot("02b-tissue-chooser")
+        backFromTissues(app, to: "New injury")
+        let removeTrap = app.buttons["Remove Upper trapezius"]
+        XCTAssertTrue(removeTrap.waitForExistence(timeout: 3))
+        removeTrap.tap()
+        XCTAssertFalse(removeTrap.exists)
         // A new injury also needs the date it began.
         XCTAssertFalse(save.isEnabled, "Save waits for a date")
         app.buttons["Pick the date it began"].tap()
@@ -88,6 +103,16 @@ final class InjuryRoundTwoTests: XCTestCase {
         XCTAssertTrue(app.buttons["Left"].firstMatch.waitForExistence(timeout: 3))
         XCTAssertTrue(app.buttons["Left"].firstMatch.isSelected)
         XCTAssertTrue(app.navigationBars.buttons["Save"].isEnabled)
+        // A tissue picked on the tissue page is still there after coming back.
+        app.buttons["choose-tissues"].tap()
+        let editSearch = app.searchFields["Search tissues"]
+        XCTAssertTrue(editSearch.waitForExistence(timeout: 3))
+        editSearch.tap()
+        editSearch.typeText("trap")
+        app.buttons["Upper trapezius"].tap()
+        backFromTissues(app, to: "Edit injury")
+        XCTAssertTrue(app.buttons["Remove Upper trapezius"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["Left"].firstMatch.isSelected)
         shot("07-edit-existing")
         app.navigationBars.buttons["Cancel"].tap()
     }
@@ -146,5 +171,13 @@ final class InjuryRoundTwoTests: XCTestCase {
         XCTAssertTrue(line.exists)
         sleep(1)
         shot("21-body-no-history-versus-usual")
+    }
+
+    /// While the tissue search is active the bar's back button is hidden: close the search, then go back.
+    private func backFromTissues(_ app: XCUIApplication, to title: String) {
+        let close = app.buttons["Close"]
+        if close.exists { close.tap() }
+        let back = app.navigationBars.buttons[title]
+        if back.waitForExistence(timeout: 3) { back.tap() } else { app.navigationBars.buttons["BackButton"].firstMatch.tap() }
     }
 }

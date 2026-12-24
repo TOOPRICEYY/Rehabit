@@ -23,6 +23,9 @@ struct InjuryEditorView: View {
     @State private var resolved = false
     @State private var sideChosen = false
     @State private var confirmingDelete = false
+    /// The draft is filled once: coming back from the tissue page appears the form
+    /// again, and filling it then would undo the edits made so far.
+    @State private var loaded = false
 
     var body: some View {
         let suggestion = model.library.suggestInjury(named: label)
@@ -87,22 +90,32 @@ struct InjuryEditorView: View {
                     TextField("Notes", text: $notes, axis: .vertical)
                     if injury != nil { Toggle("Resolved", isOn: $resolved) }
                 }
-                let regions = Dictionary(grouping: model.library.tissues, by: \.region)
-                ForEach(regions.keys.sorted(), id: \.self) { region in
-                    Section("Tissues · \(region)") {
-                        ForEach(regions[region] ?? []) { tissue in
+                // The chosen tissues stay in view; the full list is a page of its own,
+                // so the form is not forty rows long and a pick is never off screen.
+                Section {
+                    ForEach(tissues.sorted { tissueName($0) < tissueName($1) }, id: \.self) { id in
+                        HStack {
+                            Text(tissueName(id))
+                            Spacer()
                             Button {
-                                if tissues.contains(tissue.id) { tissues.remove(tissue.id) } else { tissues.insert(tissue.id) }
+                                tissues.remove(id)
                             } label: {
-                                HStack {
-                                    Text(tissue.name).foregroundStyle(.primary)
-                                    Spacer()
-                                    if tissues.contains(tissue.id) { Image(systemName: "checkmark") }
-                                }
+                                Image(systemName: "minus.circle.fill").foregroundStyle(.secondary)
                             }
-                            .accessibilityAddTraits(tissues.contains(tissue.id) ? .isSelected : [])
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel("Remove \(tissueName(id))")
                         }
                     }
+                    NavigationLink {
+                        TissueChooser(tissues: $tissues)
+                    } label: {
+                        Label(tissues.isEmpty ? "Choose tissues" : "Add or remove tissues", systemImage: "plus.circle")
+                    }
+                    .accessibilityIdentifier("choose-tissues")
+                } header: {
+                    Text("Tissues")
+                } footer: {
+                    if tissues.isEmpty { Text("Choose at least one tissue to save.") }
                 }
                 if let injury {
                     Section {
@@ -171,6 +184,8 @@ struct InjuryEditorView: View {
         }
     }
 
+    private func tissueName(_ id: String) -> String { model.library.tissue(id)?.name ?? id }
+
     /// How many pain readings go with the injury, said before it is deleted:
     /// they are not kept anywhere once it is gone.
     private func readings(_ injury: Injury) -> Int { model.painHistory(for: injury).count }
@@ -186,6 +201,8 @@ struct InjuryEditorView: View {
     }
 
     private func load() {
+        guard !loaded else { return }
+        loaded = true
         guard let injury else {
             if tissues.isEmpty { tissues = Set(presetTissues) }
             if side == nil, let presetSide { side = presetSide; sideChosen = true }
@@ -209,5 +226,39 @@ struct InjuryEditorView: View {
         record.resolvedOn = resolved ? (record.resolvedOn ?? Day(Date())) : nil
         model.save(record)
         dismiss()
+    }
+}
+
+/// Every tissue, by region, with a search field; a tap adds or removes one.
+private struct TissueChooser: View {
+    @Environment(AppModel.self) private var model
+    @Binding var tissues: Set<String>
+    @State private var search = ""
+
+    var body: some View {
+        let query = search.trimmingCharacters(in: .whitespaces)
+        let shown = model.library.tissues.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
+        let regions = Dictionary(grouping: shown, by: \.region)
+        List {
+            ForEach(regions.keys.sorted(), id: \.self) { region in
+                Section(region) {
+                    ForEach(regions[region] ?? []) { tissue in
+                        Button {
+                            if tissues.contains(tissue.id) { tissues.remove(tissue.id) } else { tissues.insert(tissue.id) }
+                        } label: {
+                            HStack {
+                                Text(tissue.name).foregroundStyle(.primary)
+                                Spacer()
+                                if tissues.contains(tissue.id) { Image(systemName: "checkmark") }
+                            }
+                        }
+                        .accessibilityAddTraits(tissues.contains(tissue.id) ? .isSelected : [])
+                    }
+                }
+            }
+        }
+        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search tissues")
+        .navigationTitle(tissues.isEmpty ? "Tissues" : "Tissues · \(tissues.count) chosen")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

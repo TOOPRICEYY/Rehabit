@@ -2,7 +2,7 @@ import RehabitCore
 import SwiftUI
 
 /// Settings, opened as a sheet from the profile button (RootView wraps it in a
-/// NavigationStack with Done). Five short sections; anything with more to it
+/// NavigationStack with Done). Five short sections (records in and out are together under Data); anything with more to it
 /// pushes a page of its own.
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
@@ -59,12 +59,6 @@ struct SettingsView: View {
                     ConnectionRow(title: "Garmin", systemImage: "applewatch", tint: .blue) { ConnectionStatus.garmin(log, now: $0) }
                 }
                 .accessibilityIdentifier("connection-garmin")
-                NavigationLink { HevyImportView() } label: {
-                    ConnectionRow(title: "Hevy import", systemImage: "square.and.arrow.down", tint: .indigo) {
-                        ConnectionStatus.hevy(imported: hevyImported, now: $0)
-                    }
-                }
-                .accessibilityIdentifier("connection-hevy")
                 NavigationLink { MacSyncView() } label: {
                     ConnectionRow(title: "Mac sync", systemImage: "laptopcomputer", tint: .gray) { ConnectionStatus.mac(sync, now: $0) }
                 }
@@ -76,6 +70,12 @@ struct SettingsView: View {
                 } label: {
                     LabeledContent("Recently deleted", value: deletedCount == 0 ? "None" : Format.count(deletedCount, "workout"))
                 }
+                NavigationLink { HevyImportView() } label: {
+                    ConnectionRow(title: "Hevy import", systemImage: "square.and.arrow.down", tint: .indigo) {
+                        ConnectionStatus.hevy(imported: hevyImported, now: $0)
+                    }
+                }
+                .accessibilityIdentifier("connection-hevy")
                 ShareLink(item: ExportFile.spreadsheet(model), preview: SharePreview(ExportFile.Kind.csv.fileName)) {
                     Label("Export spreadsheet (CSV)", systemImage: "tablecells")
                 }
