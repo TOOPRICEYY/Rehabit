@@ -9,6 +9,9 @@ struct TrainView: View {
 
     @Environment(AppModel.self) private var model
     @Environment(LiveWorkoutCoordinator.self) private var live
+    /// At the accessibility text sizes the bar keeps a segmented control at its own
+    /// small size, so the switch moves into the list where it grows with the text.
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var mode = Mode.list
     @State private var search = ""
     @State private var loggingActivity = false
@@ -29,7 +32,9 @@ struct TrainView: View {
             .searchable(text: $search, prompt: "Search exercises")
             .navigationTitle("Train")
             .toolbar {
-                ToolbarItem(placement: .principal) { modePicker }
+                if !typeSize.isAccessibilitySize {
+                    ToolbarItem(placement: .principal) { modePicker.fixedSize() }
+                }
                 ToolbarItem(placement: .topBarTrailing) { addMenu }
                 ToolbarItem(placement: .topBarTrailing) { SettingsButton() }
             }
@@ -64,6 +69,11 @@ struct TrainView: View {
         // Counted once for the whole list, not once per row.
         let tallies = model.workoutTallies()
         return List {
+            if typeSize.isAccessibilitySize {
+                modePicker
+                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                    .listRowBackground(Color.clear)
+            }
             Section {
                 RoutineCardsRow { editingRoutine = $0 }
                     .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
@@ -88,7 +98,6 @@ struct TrainView: View {
             Text("Month").tag(Mode.month)
         }
         .pickerStyle(.segmented)
-        .fixedSize()
         .accessibilityIdentifier("train-mode")
     }
 

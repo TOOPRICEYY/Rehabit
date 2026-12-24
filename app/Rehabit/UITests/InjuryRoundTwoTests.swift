@@ -52,6 +52,21 @@ final class InjuryRoundTwoTests: XCTestCase {
         shot("02-right-rotator-cuff")
         chip.tap()
         XCTAssertFalse(chip.exists)
+        // The chosen tissue shows in the form; the full list is a page with a search.
+        XCTAssertTrue(app.buttons["Remove Rotator cuff"].exists)
+        app.buttons["choose-tissues"].tap()
+        let search = app.searchFields["Search tissues"]
+        XCTAssertTrue(search.waitForExistence(timeout: 3))
+        search.tap()
+        search.typeText("trap")
+        app.buttons["Upper trapezius"].tap()
+        XCTAssertTrue(app.buttons["Upper trapezius"].isSelected)
+        shot("02b-tissue-chooser")
+        app.navigationBars.buttons["New injury"].tap()
+        let removeTrap = app.buttons["Remove Upper trapezius"]
+        XCTAssertTrue(removeTrap.waitForExistence(timeout: 3))
+        removeTrap.tap()
+        XCTAssertFalse(removeTrap.exists)
         // A new injury also needs the date it began.
         XCTAssertFalse(save.isEnabled, "Save waits for a date")
         app.buttons["Pick the date it began"].tap()
